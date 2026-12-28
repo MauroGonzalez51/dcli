@@ -496,7 +496,6 @@ fn run_packages_merge(paths: &ConfigPaths, dry_run: bool, include_deps: bool) ->
             description: "Packages installed manually on the system (auto-synced by dcli)"
                 .to_string(),
             packages: Vec::new(),
-            deb_packages: Vec::new(),
             copr_repos: Vec::new(),
             exclude: Vec::new(),
             conflicts: Vec::new(),
@@ -642,7 +641,6 @@ fn create_dependencies_module(
             config.host
         ),
         packages: Vec::new(),
-        deb_packages: Vec::new(),
         copr_repos: Vec::new(),
         exclude: Vec::new(),
         conflicts: Vec::new(),

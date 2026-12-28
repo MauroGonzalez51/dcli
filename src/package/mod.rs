@@ -610,7 +610,6 @@ impl PackageManager {
                 }
             }
             PackageType::Flatpak => PackageStatus::NeedsInstall,
-            PackageType::Deb => PackageStatus::NeedsInstall,
         }
     }
 }

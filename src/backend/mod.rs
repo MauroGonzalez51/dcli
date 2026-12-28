@@ -1,4 +1,3 @@
-pub mod apt;
 pub mod dnf;
 pub mod pacman;
 
@@ -85,12 +84,6 @@ pub trait PkgBackend {
 
     /// Human-readable name for this backend (for log messages)
     fn name(&self) -> &str;
-
-    /// Install local .deb packages (only supported on apt-based systems)
-    /// Default implementation returns an error for non-apt backends
-    fn install_deb_packages(&self, _deb_paths: &[&str]) -> Result<bool> {
-        anyhow::bail!("Installing .deb packages is only supported on apt-based systems")
-    }
 }
 
 /// Create a PkgBackend instance based on the resolved package manager type.
@@ -102,7 +95,6 @@ pub fn create_backend(config: &Config) -> Result<Box<dyn PkgBackend>> {
             let aur_helper = crate::config::resolve_aur_helper(config)?;
             Ok(Box::new(pacman::PacmanBackend::new(aur_helper)))
         }
-        PackageManagerType::Apt => Ok(Box::new(apt::AptBackend::new())),
         PackageManagerType::Dnf => Ok(Box::new(dnf::DnfBackend::new())),
     }
 }

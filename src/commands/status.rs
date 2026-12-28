@@ -92,7 +92,6 @@ pub fn run(paths: &ConfigPaths, json: bool) -> Result<()> {
     let pm_type = crate::config::resolve_package_manager(&config)?;
     let pm_label = match pm_type {
         PackageManagerType::Pacman => "Pacman packages",
-        PackageManagerType::Apt => "dpkg/apt packages",
         PackageManagerType::Dnf => "rpm/dnf packages",
     };
 

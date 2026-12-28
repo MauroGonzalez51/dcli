@@ -168,13 +168,6 @@ fn check_package_manager(backend: &dyn PkgBackend) -> UpdateSection {
         );
     }
 
-    if backend.name() == "apt" {
-        section.notes.push(
-            "Using cached apt package lists; run `sudo apt update` first for the freshest results."
-                .to_string(),
-        );
-    }
-
     section
 }
 

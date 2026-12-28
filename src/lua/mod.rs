@@ -108,9 +108,6 @@ pub struct LuaModule {
     /// Cached package list
     pub packages: Vec<PackageEntry>,
 
-    /// Cached deb package filenames
-    pub deb_packages: Vec<String>,
-
     /// COPR repositories to enable before installing native packages
     pub copr_repos: Vec<String>,
 
@@ -779,12 +776,6 @@ fn extract_module_config(path: &Path, table: &Table) -> Result<LuaModule> {
         packages.push(PackageEntry::with_type(fp.clone(), PackageType::Flatpak));
     }
 
-    // Extract deb packages (optional)
-    let deb_packages: Vec<String> = table
-        .get("deb_packages")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .unwrap_or_default();
-
     // Extract COPR repositories (optional)
     let copr_repos: Vec<String> = table
         .get("copr_repos")
@@ -844,7 +835,6 @@ fn extract_module_config(path: &Path, table: &Table) -> Result<LuaModule> {
         path: path.to_path_buf(),
         description,
         packages,
-        deb_packages,
         copr_repos,
         services,
         conflicts,
@@ -1062,7 +1052,6 @@ pub fn load_lua_manifest(path: &Path) -> Result<ModuleManifest> {
 pub struct LuaDirectoryModule {
     pub manifest: ModuleManifest,
     pub packages: Vec<PackageEntry>,
-    pub deb_packages: Vec<String>,
 }
 
 /// Load a Lua directory module (manifest + optional packages) from module.lua.
@@ -1094,12 +1083,10 @@ pub fn load_lua_directory_module(path: &Path) -> Result<LuaDirectoryModule> {
 
     let manifest = extract_manifest_config(&result)?;
     let packages = extract_packages_optional(&result)?;
-    let deb_packages: Vec<String> = result.get("deb_packages").unwrap_or_default();
 
     Ok(LuaDirectoryModule {
         manifest,
         packages,
-        deb_packages,
     })
 }
 
@@ -1418,7 +1405,6 @@ fn extract_config(table: &Table) -> Result<Config> {
     let package_manager: Option<crate::config::PackageManagerType> =
         package_manager_str.and_then(|s| match s.as_str() {
             "pacman" => Some(crate::config::PackageManagerType::Pacman),
-            "apt" => Some(crate::config::PackageManagerType::Apt),
             "dnf" => Some(crate::config::PackageManagerType::Dnf),
             _ => None,
         });

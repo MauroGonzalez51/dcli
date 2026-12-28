@@ -645,7 +645,7 @@ fn main() -> Result<()> {
             // Source builds require pacman (makepkg/PKGBUILD)
             if let Ok(config) = config::load_config(&paths) {
                 let pm = config::resolve_package_manager(&config).ok();
-                if pm == Some(config::PackageManagerType::Apt) || pm == Some(config::PackageManagerType::Dnf) {
+                if pm == Some(config::PackageManagerType::Dnf) {
                     eprintln!(
                         "{}",
                         "Error: Source builds (makepkg/PKGBUILD) are only supported on Arch-based systems."

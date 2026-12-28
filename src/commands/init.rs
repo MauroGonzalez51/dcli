@@ -60,7 +60,6 @@ pub fn run(
 
     let pkg_manager_str = match pkg_manager_type {
         crate::config::PackageManagerType::Pacman => "pacman",
-        crate::config::PackageManagerType::Apt => "apt",
         crate::config::PackageManagerType::Dnf => "dnf",
     };
 
@@ -165,7 +164,7 @@ pub fn run(
 # Active host
 host: {hostname}
 
-# Package manager: pacman (Arch), apt (Debian/Ubuntu), or dnf (Fedora/RHEL)
+# Package manager: pacman (Arch) or dnf (Fedora/RHEL)
 package_manager: {pkg_manager}
 "#,
             hostname = hostname,
@@ -217,28 +216,6 @@ packages:
 "#
                 .to_string()
             }
-            crate::config::PackageManagerType::Apt => r#"# Base packages installed on all systems
-# These packages are included regardless of host or modules
-
-description: Base system packages
-
-packages:
-  # Essential build tools
-  - build-essential
-
-  # Basic tools (uncomment as needed)
-  # - git
-  # - vim
-  # - neovim
-  # - htop
-  # - curl
-  # - wget
-
-  # dcli dependencies
-  - fzf          # Fuzzy finder (required for dcli search/module/backup TUI)
-  - timeshift    # System backup tool (required for dcli backup commands)
-"#
-            .to_string(),
             crate::config::PackageManagerType::Dnf => r#"# Base packages installed on all systems
 # These packages are included regardless of host or modules
 
@@ -288,13 +265,6 @@ packages:
 #   post_update: "scripts/post-update.sh" # Run after flatpak update
 #   behavior: ask                          # Options: ask, always, once, skip
 #   devel: false                           # Set to true to always use --devel flag (updates -git packages)"#
-            ),
-            crate::config::PackageManagerType::Apt => format!(
-                r#"# Update hooks (optional - run scripts before/after system updates)
-# update_hooks:
-#   pre_update: "scripts/pre-update.sh"   # Run before system update
-#   post_update: "scripts/post-update.sh" # Run after update
-#   behavior: ask                          # Options: ask, always, once, skip"#
             ),
             crate::config::PackageManagerType::Dnf => format!(
                 r#"# Update hooks (optional - run scripts before/after system updates)
