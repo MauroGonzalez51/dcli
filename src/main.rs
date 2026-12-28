@@ -11,7 +11,6 @@ mod package;
 mod progress;
 mod service_profile;
 mod services;
-mod sharing;
 mod source;
 mod theming;
 mod tui;
@@ -366,26 +365,6 @@ enum ModuleAction {
         name: Option<String>,
     },
 
-    /// Upload module(s) to the community repository
-    Upload {
-        /// Module name (if not provided, shows interactive TUI)
-        name: Option<String>,
-
-        /// Set up Git credentials for module uploads
-        #[arg(long)]
-        git: bool,
-    },
-
-    /// Download module(s) from the community repository
-    Download {
-        /// Module name (if not provided, shows interactive TUI)
-        name: Option<String>,
-
-        /// Filter by category
-        #[arg(short, long)]
-        category: Option<String>,
-    },
-
     /// Create a new module with template
     Create {
         /// Module path (e.g., "sddm" or "login-managers/sddm")
@@ -574,24 +553,6 @@ fn main() -> Result<()> {
                     commands::module::run_hook(&paths, &name)?;
                 } else {
                     commands::module::run_hook_interactive(&paths)?;
-                }
-            }
-            ModuleAction::Upload { name, git } => {
-                if git {
-                    commands::sharing::setup_git(cli.json)?;
-                } else if let Some(name) = name {
-                    commands::sharing::upload(&paths, &name, cli.json)?;
-                } else {
-                    // Launch TUI upload screen
-                    tui::run_upload(paths)?;
-                }
-            }
-            ModuleAction::Download { name, category } => {
-                if let Some(name) = name {
-                    commands::sharing::download(&paths, &name, category.as_deref(), cli.json)?;
-                } else {
-                    // Launch TUI download screen
-                    tui::run_download(paths)?;
                 }
             }
             ModuleAction::Create { path, lua, nix } => {

@@ -1558,62 +1558,6 @@ impl ModuleStructure {
         }
     }
 
-    /// Get sharing metadata for upload/download functionality
-    /// Returns None for legacy modules (they must be converted to directory format)
-    pub fn sharing_metadata(&self) -> Option<crate::sharing::SharingMetadata> {
-        match self {
-            ModuleStructure::Legacy { .. } => None,
-            ModuleStructure::Directory(dir) => {
-                let author = dir.manifest.author.clone()?;
-                let version = dir.manifest.version.clone()?;
-                Some(crate::sharing::SharingMetadata {
-                    author,
-                    version,
-                    description: dir.manifest.description.clone(),
-                    category: dir.manifest.category.clone(),
-                    tags: dir.manifest.tags.clone(),
-                    license: dir.manifest.license.clone(),
-                    upstream_url: dir.manifest.upstream_url.clone(),
-                })
-            }
-            ModuleStructure::Lua(lua) => {
-                let author = lua.author.clone()?;
-                let version = lua.version.clone()?;
-                Some(crate::sharing::SharingMetadata {
-                    author,
-                    version,
-                    description: lua.description.clone(),
-                    category: lua.category.clone(),
-                    tags: lua.tags.clone(),
-                    license: lua.license.clone(),
-                    upstream_url: lua.upstream_url.clone(),
-                })
-            }
-            ModuleStructure::Nix(dyn_mod) => {
-                let author = dyn_mod.author.clone()?;
-                let version = dyn_mod.version.clone()?;
-                Some(crate::sharing::SharingMetadata {
-                    author,
-                    version,
-                    description: dyn_mod.description.clone(),
-                    category: dyn_mod.category.clone(),
-                    tags: dyn_mod.tags.clone(),
-                    license: dyn_mod.license.clone(),
-                    upstream_url: dyn_mod.upstream_url.clone(),
-                })
-            }
-        }
-    }
-
-    /// Check if this module can be uploaded (has required sharing metadata)
-    #[allow(dead_code)]
-    pub fn can_upload(&self) -> bool {
-        if let Some(meta) = self.sharing_metadata() {
-            meta.validate().is_ok()
-        } else {
-            false
-        }
-    }
 }
 
 /// Directory-based module structure
