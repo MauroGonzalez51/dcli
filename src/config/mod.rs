@@ -154,10 +154,6 @@ pub struct Config {
     /// NixOS system configuration generated into configuration.nix
     #[serde(default)]
     pub nixos: NixosConfig,
-
-    /// NVIDIA driver update protection (Fedora/dnf only)
-    #[serde(default)]
-    pub nvidia: NvidiaConfig,
 }
 
 /// A named flake input declared in dcli's Nix config.
@@ -356,61 +352,6 @@ pub struct NixosConfig {
     pub config: Option<String>,
 }
 
-/// NVIDIA driver update protection (Fedora/dnf systems)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NvidiaConfig {
-    /// Enable the NVIDIA driver checks during `dcli update`
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// Driver installation method: "auto" (detect), "akmod", "kmod", "dkms"
-    /// or "proprietary" (NVIDIA .run installer)
-    #[serde(default)]
-    pub driver: NvidiaDriverType,
-
-    /// Check the driver source for newer versions before updating
-    #[serde(default = "default_true")]
-    pub check_updates: bool,
-
-    /// Send a desktop notification when a module build finishes
-    #[serde(default = "default_true")]
-    pub notify: bool,
-
-    /// Path to the NVIDIA-Linux-*.run installer. Only used for `.run` installs
-    /// that are not managed by DKMS, to rebuild modules after kernel updates.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub installer_path: Option<String>,
-}
-
-impl Default for NvidiaConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            driver: NvidiaDriverType::Auto,
-            check_updates: true,
-            notify: true,
-            installer_path: None,
-        }
-    }
-}
-
-/// How the NVIDIA driver (and its kernel modules) are installed
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum NvidiaDriverType {
-    /// Detect from installed packages (preferred)
-    #[default]
-    Auto,
-    /// RPMFusion akmod-nvidia (built locally by akmods)
-    Akmod,
-    /// Prebuilt kmod-nvidia packages (RPMFusion on RHEL/EL)
-    Kmod,
-    /// DKMS-managed modules (e.g. the NVIDIA network repo)
-    Dkms,
-    /// NVIDIA .run installer from nvidia.com
-    Proprietary,
-}
-
 impl Config {
     /// Merge another config into this one
     /// Main file values take precedence over imported values for scalar fields
@@ -507,11 +448,6 @@ impl Config {
         // If package_manager not set, use imported value
         if self.package_manager.is_none() && other.package_manager.is_some() {
             self.package_manager = other.package_manager;
-        }
-
-        // Use imported NVIDIA settings unless the main file enables them
-        if !self.nvidia.enabled && other.nvidia.enabled {
-            self.nvidia = other.nvidia;
         }
 
         // Note: host, snapper_config, flatpak_scope, auto_prune from main file always win
@@ -3604,29 +3540,4 @@ packages:
         assert!(yaml.contains("copr_repos:"), "{yaml}");
     }
 
-    #[test]
-    fn test_nvidia_config_defaults() {
-        let config = NvidiaConfig::default();
-        assert!(!config.enabled);
-        assert_eq!(config.driver, NvidiaDriverType::Auto);
-        assert!(config.check_updates);
-        assert!(config.notify);
-        assert!(config.installer_path.is_none());
-    }
-
-    #[test]
-    fn test_nvidia_config_deserializes() {
-        let yaml = r#"
-enabled: true
-driver: akmod
-notify: false
-installer_path: "~/Downloads/NVIDIA-Linux-x86_64-615.78.08.run"
-"#;
-        let config: NvidiaConfig = serde_yaml::from_str(yaml).unwrap();
-        assert!(config.enabled);
-        assert_eq!(config.driver, NvidiaDriverType::Akmod);
-        assert!(config.check_updates); // default stays on
-        assert!(!config.notify);
-        assert!(config.installer_path.is_some());
-    }
 }

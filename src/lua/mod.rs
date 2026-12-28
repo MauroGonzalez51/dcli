@@ -1559,7 +1559,6 @@ fn extract_config(table: &Table) -> Result<Config> {
         auto_commit,
         nix,
         nixos: crate::config::NixosConfig::default(),
-        nvidia: crate::config::NvidiaConfig::default(),
     })
 }
 
