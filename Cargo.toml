@@ -21,10 +21,6 @@ serde_json = "1.0"
 
 # Error handling
 anyhow = "1.0"
-thiserror = "1.0"
-
-# Async runtime (for parallel operations)
-tokio = { version = "1.42", features = ["full"] }
 
 # Terminal colors and formatting
 colored = "2.1"
