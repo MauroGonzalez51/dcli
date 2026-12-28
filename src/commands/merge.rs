@@ -497,7 +497,6 @@ fn run_packages_merge(paths: &ConfigPaths, dry_run: bool, include_deps: bool) ->
                 .to_string(),
             packages: Vec::new(),
             deb_packages: Vec::new(),
-            nix_packages: Vec::new(),
             copr_repos: Vec::new(),
             exclude: Vec::new(),
             conflicts: Vec::new(),
@@ -644,7 +643,6 @@ fn create_dependencies_module(
         ),
         packages: Vec::new(),
         deb_packages: Vec::new(),
-        nix_packages: Vec::new(),
         copr_repos: Vec::new(),
         exclude: Vec::new(),
         conflicts: Vec::new(),
@@ -682,8 +680,6 @@ fn create_dependencies_module(
         ),
         conflicts: Vec::new(),
         copr_repos: Vec::new(),
-        nix_flakes: std::collections::BTreeMap::new(),
-        nixos: Default::default(),
         pre_install_hook: None,
         post_install_hook: None,
         hook_behavior: "ask".to_string(),
@@ -883,9 +879,6 @@ fn run_services_merge(paths: &ConfigPaths, dry_run: bool, user_scope: bool) -> R
             Some("lua") => {
                 crate::lua::load_lua_config(&host_file).context("Failed to parse host configuration")?
             }
-            Some("nix") => {
-                crate::nix_eval::load_nix_config(&host_file).context("Failed to parse host configuration")?
-            }
             _ => {
                 let content = std::fs::read_to_string(&host_file)
                     .context(format!("Failed to read host file: {:?}", host_file))?;
@@ -902,10 +895,6 @@ fn run_services_merge(paths: &ConfigPaths, dry_run: bool, user_scope: bool) -> R
             packages: Vec::new(),
             exclude: Vec::new(),
             additional_packages: Vec::new(),
-            nix_gui_packages: Vec::new(),
-            nix_wrapped_packages: Vec::new(),
-            nix_flakes: std::collections::BTreeMap::new(),
-            nixos: crate::config::NixosConfig::default(),
             #[allow(deprecated)]
             backup_tool: None,
             #[allow(deprecated)]
@@ -929,7 +918,6 @@ fn run_services_merge(paths: &ConfigPaths, dry_run: bool, user_scope: bool) -> R
             aur_helper: None,
             sync_sudo: false,
             auto_commit: false,
-            nix: crate::config::NixConfig::default(),
         }
     };
 
@@ -984,15 +972,6 @@ fn run_services_merge(paths: &ConfigPaths, dry_run: bool, user_scope: bool) -> R
                     backup_path.display()
                 );
             }
-        }
-        Some("nix") => {
-            anyhow::bail!(
-                "Cannot automatically save service changes to Nix file: {}\n\n\
-                 Nix configs contain code and cannot be auto-modified.\n\
-                 Please edit the file manually to add these services:\n  - {}",
-                host_file.display(),
-                unmanaged.join("\n  - ")
-            );
         }
         _ => {
             // Save as YAML (original behavior)
@@ -1238,9 +1217,6 @@ fn run_defaults_merge(paths: &ConfigPaths, dry_run: bool) -> Result<()> {
             Some("lua") => {
                 crate::lua::load_lua_config(&host_file).context("Failed to parse host configuration")?
             }
-            Some("nix") => {
-                crate::nix_eval::load_nix_config(&host_file).context("Failed to parse host configuration")?
-            }
             _ => {
                 let content = std::fs::read_to_string(&host_file)
                     .context(format!("Failed to read host file: {:?}", host_file))?;
@@ -1257,10 +1233,6 @@ fn run_defaults_merge(paths: &ConfigPaths, dry_run: bool) -> Result<()> {
             packages: Vec::new(),
             exclude: Vec::new(),
             additional_packages: Vec::new(),
-            nix_gui_packages: Vec::new(),
-            nix_wrapped_packages: Vec::new(),
-            nix_flakes: std::collections::BTreeMap::new(),
-            nixos: crate::config::NixosConfig::default(),
             #[allow(deprecated)]
             backup_tool: None,
             #[allow(deprecated)]
@@ -1284,7 +1256,6 @@ fn run_defaults_merge(paths: &ConfigPaths, dry_run: bool) -> Result<()> {
             aur_helper: None,
             sync_sudo: false,
             auto_commit: false,
-            nix: crate::config::NixConfig::default(),
         }
     };
 
@@ -1372,15 +1343,6 @@ fn run_defaults_merge(paths: &ConfigPaths, dry_run: bool) -> Result<()> {
                     backup_path.display()
                 );
             }
-        }
-        Some("nix") => {
-            anyhow::bail!(
-                "Cannot automatically save default app changes to Nix file: {}\n\n\
-                 Nix configs contain code and cannot be auto-modified.\n\
-                 Please edit the file manually to add these defaults:\n  - {}",
-                host_file.display(),
-                unmanaged.iter().map(|(k, v)| format!("{}: {}", k, v)).collect::<Vec<_>>().join("\n  - ")
-            );
         }
         _ => {
             // Save as YAML (original behavior)

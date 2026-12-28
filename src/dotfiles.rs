@@ -458,8 +458,7 @@ fn collect_all_dotfiles(paths: &ConfigPaths, config: &Config) -> Result<Vec<Reso
 
         let module_path = if module_dir.exists()
             && (module_dir.join("module.yaml").exists()
-                || module_dir.join("module.lua").exists()
-                || module_dir.join("module.nix").exists())
+                || module_dir.join("module.lua").exists())
         {
             module_dir
         } else if module_file.exists() {

@@ -1,5 +1,4 @@
 pub mod backup;
-pub mod build;
 pub mod config_backup;
 pub mod edit;
 pub mod find;
@@ -10,7 +9,6 @@ pub mod init;
 pub mod merge;
 pub mod migrate;
 pub mod module;
-pub mod nix;
 pub mod repo;
 pub mod search;
 pub mod service;

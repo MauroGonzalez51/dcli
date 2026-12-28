@@ -518,9 +518,9 @@ fn save_config(paths: &ConfigPaths, config: &crate::config::Config) -> Result<()
                 paths.config_file.clone()
             }
         } else {
-            // Can't parse as YAML - check if it's a Lua or Nix pointer config
+            // Can't parse as YAML - check if it's a Lua pointer config
             let ext = paths.config_file.extension().and_then(|e| e.to_str());
-            if ext == Some("lua") || ext == Some("nix") {
+            if ext == Some("lua") {
                 paths.host_packages_file(&config.host)
             } else {
                 paths.config_file.clone()
@@ -530,19 +530,16 @@ fn save_config(paths: &ConfigPaths, config: &crate::config::Config) -> Result<()
         paths.config_file.clone()
     };
 
-    // Check if target is a Lua or Nix file - we cannot auto-modify these configs
+    // Check if target is a Lua file - we cannot auto-modify these configs
     let ext = save_path.extension().and_then(|e| e.to_str());
-    if ext == Some("lua") || ext == Some("nix") {
-        let config_type = if ext == Some("lua") { "Lua" } else { "Nix" };
+    if ext == Some("lua") {
         anyhow::bail!(
-            "Cannot automatically save config changes to {} file: {}\n\n\
-             {} configs contain code and cannot be auto-modified.\n\
+            "Cannot automatically save config changes to Lua file: {}\n\n\
+             Lua configs contain code and cannot be auto-modified.\n\
              Please edit the file manually to update enabled_service_profiles.\n\n\
              Alternatively, rename to .yaml to use automatic management:\n\
              mv {} {}",
-            config_type,
             save_path.display(),
-            config_type,
             save_path.display(),
             save_path.with_extension("yaml").display()
         );

@@ -36,16 +36,13 @@ impl ModuleManager {
             if path == modules_dir {
                 continue;
             }
-            // Check for module.lua, module.yaml, and module.nix
-            if path.join("module.lua").exists()
-                || path.join("module.yaml").exists()
-                || path.join("module.nix").exists()
-            {
+            // Check for module.lua and module.yaml
+            if path.join("module.lua").exists() || path.join("module.yaml").exists() {
                 dir_module_paths.insert(path.to_path_buf());
             }
         }
 
-        // Find all legacy YAML, Lua, and Nix files
+        // Find all legacy YAML and Lua files
         for entry in WalkDir::new(&modules_dir)
             .max_depth(3)
             .follow_links(false)
@@ -54,16 +51,15 @@ impl ModuleManager {
             .filter(|e| e.file_type().is_file())
             .filter(|e| {
                 let ext = e.path().extension().and_then(|s| s.to_str());
-                ext == Some("yaml") || ext == Some("lua") || ext == Some("nix")
+                ext == Some("yaml") || ext == Some("lua")
             })
         {
             let path = entry.path();
             let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
 
-            // Skip module.yaml, module.lua, and module.nix files (they're part of directory modules)
+            // Skip module.yaml and module.lua files (they're part of directory modules)
             if path.file_name() == Some(std::ffi::OsStr::new("module.yaml"))
                 || path.file_name() == Some(std::ffi::OsStr::new("module.lua"))
-                || path.file_name() == Some(std::ffi::OsStr::new("module.nix"))
             {
                 continue;
             }
@@ -89,7 +85,6 @@ impl ModuleManager {
                 .context("Invalid UTF-8 in path")?
                 .trim_end_matches(".yaml")
                 .trim_end_matches(".lua")
-                .trim_end_matches(".nix")
                 .to_string();
 
             // Load module using new loader
@@ -110,7 +105,6 @@ impl ModuleManager {
                 post_install_hook: module.post_install_hook().map(|s| s.to_string()),
                 is_directory: module.is_directory(),
                 is_lua: ext == "lua",
-                is_nix: ext == "nix",
             });
 
             seen_names.insert(module_name);
@@ -131,11 +125,10 @@ impl ModuleManager {
                 continue;
             }
 
-            // Check if this directory contains a module.lua, module.yaml, or module.nix
+            // Check if this directory contains a module.lua or module.yaml
             let has_lua_manifest = path.join("module.lua").exists();
             let has_yaml_manifest = path.join("module.yaml").exists();
-            let has_nix_manifest = path.join("module.nix").exists();
-            if !has_lua_manifest && !has_yaml_manifest && !has_nix_manifest {
+            if !has_lua_manifest && !has_yaml_manifest {
                 continue;
             }
 
@@ -175,7 +168,6 @@ impl ModuleManager {
                 post_install_hook: module.post_install_hook().map(|s| s.to_string()),
                 is_directory: module.is_directory(),
                 is_lua: false,
-                is_nix: has_nix_manifest,
             });
 
             seen_names.insert(module_name);
@@ -191,33 +183,29 @@ impl ModuleManager {
     pub fn resolve_module_path(&self, module_input: &str) -> Result<String> {
         let modules_dir = self.paths.modules_dir();
 
-        // Check for naming conflicts (yaml + lua + nix + directory with same base name)
+        // Check for naming conflicts (yaml + lua + directory with same base name)
         let base_name = module_input.split('/').next().unwrap();
         let yaml_path = modules_dir.join(format!("{}.yaml", base_name));
         let lua_path = modules_dir.join(format!("{}.lua", base_name));
-        let nix_path = modules_dir.join(format!("{}.nix", base_name));
         let dir_path = modules_dir.join(base_name);
 
         let yaml_exists = yaml_path.exists();
         let lua_exists = lua_path.exists();
-        let nix_exists = nix_path.exists();
         let dir_exists = dir_path.exists()
             && (dir_path.join("module.lua").exists()
-                || dir_path.join("module.yaml").exists()
-                || dir_path.join("module.nix").exists());
+                || dir_path.join("module.yaml").exists());
 
-        let count = [yaml_exists, lua_exists, nix_exists, dir_exists]
+        let count = [yaml_exists, lua_exists, dir_exists]
             .iter()
             .filter(|&&x| x)
             .count();
 
         if count > 1 {
             anyhow::bail!(
-                "Naming conflict: multiple module formats exist for '{}'. Found: {}{}{}{}",
+                "Naming conflict: multiple module formats exist for '{}'. Found: {}{}{}",
                 base_name,
                 if yaml_exists { "YAML " } else { "" },
                 if lua_exists { "Lua " } else { "" },
-                if nix_exists { "Nix " } else { "" },
                 if dir_exists { "Directory" } else { "" }
             );
         }
@@ -226,7 +214,6 @@ impl ModuleManager {
         if module_input.contains('/') {
             let module_yaml = modules_dir.join(format!("{}.yaml", module_input));
             let module_lua = modules_dir.join(format!("{}.lua", module_input));
-            let module_nix = modules_dir.join(format!("{}.nix", module_input));
             let module_dir = modules_dir.join(module_input);
 
             // Check nesting depth (warn if > 2 levels)
@@ -238,26 +225,22 @@ impl ModuleManager {
                 );
             }
 
-            // Prefer directory module over file, then yaml, then lua, then nix
+            // Prefer directory module over file, then yaml, then lua
             if module_dir.exists()
                 && (module_dir.join("module.lua").exists()
-                    || module_dir.join("module.yaml").exists()
-                    || module_dir.join("module.nix").exists())
+                    || module_dir.join("module.yaml").exists())
             {
                 return Ok(module_input.to_string());
             } else if module_yaml.exists() {
                 return Ok(module_input.to_string());
             } else if module_lua.exists() {
                 return Ok(module_input.to_string());
-            } else if module_nix.exists() {
-                return Ok(module_input.to_string());
             } else {
                 anyhow::bail!(
-                    "Module '{}' not found at {:?}, {:?}, {:?}, or {:?}",
+                    "Module '{}' not found at {:?}, {:?}, or {:?}",
                     module_input,
                     module_yaml,
                     module_lua,
-                    module_nix,
                     module_dir
                 );
             }
@@ -266,7 +249,7 @@ impl ModuleManager {
         // Search for module by name (files and directories)
         let mut found_modules = Vec::new();
 
-        // Search for file modules (yaml, lua, and nix)
+        // Search for file modules (yaml and lua)
         for entry in WalkDir::new(&modules_dir)
             .max_depth(3)
             .follow_links(false)
@@ -276,16 +259,15 @@ impl ModuleManager {
         {
             let path = entry.path();
 
-            // Skip module.yaml, module.lua, and module.nix files (they're part of directory modules)
+            // Skip module.yaml and module.lua files (they're part of directory modules)
             if path.file_name() == Some(std::ffi::OsStr::new("module.yaml"))
                 || path.file_name() == Some(std::ffi::OsStr::new("module.lua"))
-                || path.file_name() == Some(std::ffi::OsStr::new("module.nix"))
             {
                 continue;
             }
 
             let ext = path.extension().and_then(|s| s.to_str());
-            let is_module_file = ext == Some("yaml") || ext == Some("lua") || ext == Some("nix");
+            let is_module_file = ext == Some("yaml") || ext == Some("lua");
 
             if path.file_stem().and_then(|s| s.to_str()) == Some(module_input) && is_module_file {
                 let rel_path = path
@@ -295,8 +277,7 @@ impl ModuleManager {
                     .to_str()
                     .context("Invalid UTF-8")?
                     .trim_end_matches(".yaml")
-                    .trim_end_matches(".lua")
-                    .trim_end_matches(".nix");
+                    .trim_end_matches(".lua");
                 found_modules.push(module_path.to_string());
             }
         }
@@ -315,11 +296,8 @@ impl ModuleManager {
                 continue;
             }
 
-            // Check if it's a directory module (has module.lua, module.yaml, or module.nix)
-            if !path.join("module.lua").exists()
-                && !path.join("module.yaml").exists()
-                && !path.join("module.nix").exists()
-            {
+            // Check if it's a directory module (has module.lua or module.yaml)
+            if !path.join("module.lua").exists() && !path.join("module.yaml").exists() {
                 continue;
             }
 
@@ -358,25 +336,21 @@ impl ModuleManager {
         module_name: &str,
         enabled_modules: &[String],
     ) -> Result<Vec<String>> {
-        // Resolve module path for any format (yaml, lua, nix, or directory)
+        // Resolve module path for any format (yaml, lua, or directory)
         let modules_dir = self.paths.modules_dir();
         let module_file = modules_dir.join(format!("{}.yaml", module_name));
         let module_lua = modules_dir.join(format!("{}.lua", module_name));
-        let module_nix = modules_dir.join(format!("{}.nix", module_name));
         let module_dir = modules_dir.join(module_name);
 
         let module_path = if module_dir.exists()
             && (module_dir.join("module.yaml").exists()
-                || module_dir.join("module.lua").exists()
-                || module_dir.join("module.nix").exists())
+                || module_dir.join("module.lua").exists())
         {
             module_dir
         } else if module_file.exists() {
             module_file
         } else if module_lua.exists() {
             module_lua
-        } else if module_nix.exists() {
-            module_nix
         } else {
             return Ok(Vec::new());
         };
@@ -404,7 +378,6 @@ pub struct ModuleInfo {
     pub post_install_hook: Option<String>,
     pub is_directory: bool,
     pub is_lua: bool,
-    pub is_nix: bool,
 }
 
 #[cfg(test)]

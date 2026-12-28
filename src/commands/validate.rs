@@ -59,13 +59,10 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
         "status": "ok"
     }));
 
-    // 2. Check config (config.yaml, config.lua, or config.nix)
+    // 2. Check config (config.yaml or config.lua)
     let lua_config_file = paths.config_dir.join("config.lua");
-    let nix_config_file = paths.config_dir.join("config.nix");
     let config_path = if lua_config_file.exists() {
         lua_config_file
-    } else if nix_config_file.exists() {
-        nix_config_file
     } else {
         paths.config_file.clone()
     };
@@ -79,10 +76,10 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
             checks.push(json!({
                 "check": "config",
                 "status": "error",
-                "message": "config.yaml, config.lua, or config.nix not found"
+                "message": "config.yaml or config.lua not found"
             }));
         } else {
-            println!("  {} config file not found (config.yaml, config.lua, or config.nix)", "✗".red());
+            println!("  {} config file not found (config.yaml or config.lua)", "✗".red());
         }
     } else {
         match load_config(paths) {
@@ -124,109 +121,6 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                     "check": "config_modules",
                     "status": "ok"
                 }));
-
-                if config.nix.enabled {
-                    match crate::nix::collect_nix_package_specs(&config, paths) {
-                        Ok(specs) => {
-                            if !json && !quiet {
-                                println!(
-                                    "  {} Nix packages and flake inputs resolve ({} package(s))",
-                                    "✓".green(),
-                                    specs.len()
-                                );
-                            }
-                            checks.push(json!({
-                                "check": "nix_packages",
-                                "status": "ok",
-                                "packages": specs.len()
-                            }));
-                        }
-                        Err(e) => {
-                            errors += 1;
-                            if json {
-                                checks.push(json!({
-                                    "check": "nix_packages",
-                                    "status": "error",
-                                    "message": e.to_string()
-                                }));
-                            } else {
-                                println!("  {} Nix package/flake configuration: {}", "✗".red(), e);
-                            }
-                        }
-                    }
-                }
-
-                if config.nix.nixos_enabled {
-                    if !crate::nix::nixos::is_nixos() {
-                        warnings += 1;
-                        if !json && !quiet {
-                            println!(
-                                "  {} nix.nixos_enabled is set but this does not look like NixOS",
-                                "⚠".yellow()
-                            );
-                        }
-                    }
-
-                    if !config.packages.is_empty() {
-                        warnings += 1;
-                        if json {
-                            checks.push(json!({
-                                "check": "nixos_native_packages",
-                                "status": "warning",
-                                "message": "native 'packages' are not installed on NixOS; use nixos.system_packages or nix_packages"
-                            }));
-                        } else if !quiet {
-                            println!(
-                                "  {} {} native package(s) declared in 'packages' will be ignored on NixOS",
-                                "⚠".yellow(),
-                                config.packages.len()
-                            );
-                            println!(
-                                "    Use nixos.system_packages (system) or nix_packages (nix profile)"
-                            );
-                        }
-                    }
-
-                    match crate::nix::nixos::collect_system_inputs(&config, paths) {
-                        Ok(inputs) => {
-                            if !json && !quiet {
-                                println!(
-                                    "  {} NixOS system inputs resolve ({} flake module(s))",
-                                    "✓".green(),
-                                    inputs.len()
-                                );
-                            }
-                            checks.push(json!({
-                                "check": "nixos_inputs",
-                                "status": "ok",
-                                "inputs": inputs.len()
-                            }));
-                        }
-                        Err(e) => {
-                            errors += 1;
-                            if json {
-                                checks.push(json!({
-                                    "check": "nixos_inputs",
-                                    "status": "error",
-                                    "message": e.to_string()
-                                }));
-                            } else {
-                                println!("  {} NixOS flake inputs: {}", "✗".red(), e);
-                            }
-                        }
-                    }
-
-                    if !paths.nixos_system_file().exists() {
-                        warnings += 1;
-                        if !json && !quiet {
-                            println!(
-                                "  {} {} does not exist yet - run 'dcli init --nixos'",
-                                "⚠".yellow(),
-                                paths.nixos_system_file().display()
-                            );
-                        }
-                    }
-                }
             }
             Err(e) => {
                 errors += 1;
@@ -260,7 +154,7 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
             println!("  {} packages directory exists", "✓".green());
         }
 
-        // Check for base packages file (base.yaml, base.lua, or base.nix)
+        // Check for base packages file (base.yaml or base.lua)
         let base_file = paths.base_packages_file();
         if base_file.exists() {
             let base_name = base_file.file_name().unwrap().to_string_lossy();
@@ -268,7 +162,6 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                 Ok(content) => {
                     let is_valid = match base_file.extension().and_then(|e| e.to_str()) {
                         Some("lua") => crate::lua::validate_lua_module_detailed(&base_file).valid,
-                        Some("nix") => crate::nix_eval::validate_nix_module_detailed(&base_file).valid,
                         _ => serde_yaml::from_str::<serde_yaml::Value>(&content).is_ok(),
                     };
                     if is_valid {
@@ -381,9 +274,8 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
             let ext = path.extension().and_then(|s| s.to_str());
             let is_yaml = ext == Some("yaml");
             let is_lua = ext == Some("lua");
-            let is_nix = ext == Some("nix");
 
-            if !is_yaml && !is_lua && !is_nix {
+            if !is_yaml && !is_lua {
                 continue;
             }
 
@@ -402,7 +294,7 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                 continue;
             }
 
-            // Skip any YAML/Lua/Nix files that are inside a directory module
+            // Skip any YAML/Lua files that are inside a directory module
             // (i.e., if any ancestor directory contains a module manifest)
             let mut current = path.parent();
             let mut is_inside_dir_module = false;
@@ -410,10 +302,7 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                 if dir == modules_dir {
                     break;
                 }
-                if dir.join("module.yaml").exists()
-                    || dir.join("module.lua").exists()
-                    || dir.join("module.nix").exists()
-                {
+                if dir.join("module.yaml").exists() || dir.join("module.lua").exists() {
                     is_inside_dir_module = true;
                     break;
                 }
@@ -468,32 +357,6 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                             }
                         }
                         for warning in &lua_result.warnings {
-                            println!("    {} {}", "⚠".yellow(), warning);
-                        }
-                    }
-                }
-            } else if is_nix {
-                let nix_result = crate::nix_eval::validate_nix_module_detailed(path);
-
-                if nix_result.valid {
-                    if !json && !quiet {
-                        println!("  {} Valid Nix module: {}", "✓".green(), module_name);
-                    }
-                    for warning in &nix_result.warnings {
-                        warnings += 1;
-                        if !json && !quiet {
-                            println!("    {} {}", "⚠".yellow(), warning);
-                        }
-                    }
-                } else {
-                    errors += nix_result.errors.len();
-                    warnings += nix_result.warnings.len();
-                    if !json && !quiet {
-                        println!("  {} Invalid Nix module: {}", "✗".red(), module_name);
-                        for error in &nix_result.errors {
-                            println!("    {} {}", "✗".red(), error);
-                        }
-                        for warning in &nix_result.warnings {
                             println!("    {} {}", "⚠".yellow(), warning);
                         }
                     }
@@ -599,16 +462,13 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                 for module in &config.enabled_modules {
                     let module_yaml = modules_dir.join(format!("{}.yaml", module));
                     let module_lua = modules_dir.join(format!("{}.lua", module));
-                    let module_nix = modules_dir.join(format!("{}.nix", module));
                     let module_dir = modules_dir.join(module);
 
                     let exists = module_yaml.exists()
                         || module_lua.exists()
-                        || module_nix.exists()
                         || (module_dir.exists()
                             && (module_dir.join("module.yaml").exists()
-                                || module_dir.join("module.lua").exists()
-                                || module_dir.join("module.nix").exists()));
+                                || module_dir.join("module.lua").exists()));
 
                     if !exists {
                         errors += 1;
@@ -616,11 +476,9 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
                         if !json && !quiet {
                             println!("  {} Enabled module not found: {}", "✗".red(), module);
                             println!(
-                                "      Expected: {}, {}, {}, {}/module.yaml, {}/module.lua, or {}/module.nix",
+                                "      Expected: {}, {}, {}/module.yaml, or {}/module.lua",
                                 module_yaml.display(),
                                 module_lua.display(),
-                                module_nix.display(),
-                                module_dir.display(),
                                 module_dir.display(),
                                 module_dir.display()
                             );

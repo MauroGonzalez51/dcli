@@ -150,25 +150,6 @@ pub struct LuaModule {
     /// Optional metadata from Lua
     #[allow(dead_code)]
     pub metadata: Option<serde_json::Value>,
-
-    // === Sharing metadata fields (for module upload/download) ===
-    /// Module author (GitHub/GitLab username) - required for upload
-    pub author: Option<String>,
-
-    /// Module version (semver format: X.Y.Z) - required for upload
-    pub version: Option<String>,
-
-    /// Category for repository organization (defaults to "other" if not specified)
-    pub category: Option<String>,
-
-    /// Tags for search/filtering
-    pub tags: Vec<String>,
-
-    /// License identifier (e.g., "MIT", "GPL-3.0")
-    pub license: Option<String>,
-
-    /// URL to upstream project/documentation
-    pub upstream_url: Option<String>,
 }
 
 /// Load a Lua module from a file path
@@ -798,15 +779,6 @@ fn extract_module_config(path: &Path, table: &Table) -> Result<LuaModule> {
         packages.push(PackageEntry::with_type(fp.clone(), PackageType::Flatpak));
     }
 
-    // Extract nix_packages (optional, new separate field)
-    let nix_packages: Vec<String> = table
-        .get("nix_packages")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .unwrap_or_default();
-    for np in &nix_packages {
-        packages.push(PackageEntry::with_type(np.clone(), PackageType::Nix));
-    }
-
     // Extract deb packages (optional)
     let deb_packages: Vec<String> = table
         .get("deb_packages")
@@ -868,32 +840,6 @@ fn extract_module_config(path: &Path, table: &Table) -> Result<LuaModule> {
         .ok()
         .and_then(|v| lua_to_json(&v).ok());
 
-    // Extract sharing metadata fields (optional - for module upload/download)
-    let author: Option<String> = table
-        .get("author")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .ok();
-    let version: Option<String> = table
-        .get("version")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .ok();
-    let category: Option<String> = table
-        .get("category")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .ok();
-    let tags: Vec<String> = table
-        .get("tags")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .unwrap_or_default();
-    let license: Option<String> = table
-        .get("license")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .ok();
-    let upstream_url: Option<String> = table
-        .get("upstream_url")
-        .map_err(|e| anyhow!("Lua error: {}", e))
-        .ok();
-
     Ok(LuaModule {
         path: path.to_path_buf(),
         description,
@@ -911,12 +857,6 @@ fn extract_module_config(path: &Path, table: &Table) -> Result<LuaModule> {
         post_disable_hook,
         post_disable_behavior,
         metadata,
-        author,
-        version,
-        category,
-        tags,
-        license,
-        upstream_url,
     })
 }
 
@@ -950,14 +890,12 @@ fn extract_packages(table: &Table) -> Result<Vec<PackageEntry>> {
                     .to_str()
                     .map_err(|e| anyhow!("Lua error: {}", e))?
                     .to_string();
-                // Check for flatpak: or nix: prefix
+                // Check for flatpak: prefix
                 if let Some(name) = pkg_str.strip_prefix("flatpak:") {
                     packages.push(PackageEntry::with_type(
                         name.to_string(),
                         PackageType::Flatpak,
                     ));
-                } else if let Some(name) = pkg_str.strip_prefix("nix:") {
-                    packages.push(PackageEntry::with_type(name.to_string(), PackageType::Nix));
                 } else {
                     packages.push(PackageEntry::Simple(pkg_str));
                 }
@@ -974,7 +912,6 @@ fn extract_packages(table: &Table) -> Result<Vec<PackageEntry>> {
                         name,
                         r#type: Some(match pt.as_str() {
                             "flatpak" => PackageType::Flatpak,
-                            "nix" => PackageType::Nix,
                             _ => PackageType::Native,
                         }),
                         remote,
@@ -1207,8 +1144,6 @@ fn extract_manifest_config(table: &Table) -> Result<ModuleManifest> {
         description,
         conflicts,
         copr_repos,
-        nix_flakes: std::collections::BTreeMap::new(),
-        nixos: Default::default(),
         pre_install_hook,
         post_install_hook,
         hook_behavior,
@@ -1494,28 +1429,6 @@ fn extract_config(table: &Table) -> Result<Config> {
     // Auto commit
     let auto_commit: bool = table.get("auto_commit").unwrap_or(false);
 
-    // Nix configuration
-    let nix: crate::config::NixConfig = if let Ok(nix_table) = table.get::<mlua::Table>("nix") {
-        let enabled: bool = nix_table.get("enabled").unwrap_or(false);
-        let home_manager_enabled: bool = nix_table.get("home_manager_enabled").unwrap_or(false);
-        let nix_profile_enabled: bool = nix_table.get("nix_profile_enabled").unwrap_or(false);
-        let nixos_enabled: bool = nix_table.get("nixos_enabled").unwrap_or(false);
-        let flake_enabled: bool = nix_table.get("flake_enabled").unwrap_or(false);
-        let nixpkgs_channel: String = nix_table.get("nixpkgs_channel").unwrap_or_else(|_| "nixpkgs-unstable".to_string());
-        let home_manager_channel: String = nix_table.get("home_manager_channel").unwrap_or_else(|_| "release-25.05".to_string());
-        crate::config::NixConfig {
-            enabled,
-            home_manager_enabled,
-            nix_profile_enabled,
-            nixos_enabled,
-            flake_enabled,
-            nixpkgs_channel,
-            home_manager_channel,
-        }
-    } else {
-        crate::config::NixConfig::default()
-    };
-
     // Handle deprecated fields
     #[allow(deprecated)]
     let backup_tool: Option<String> = table.get("backup_tool").ok();
@@ -1533,9 +1446,6 @@ fn extract_config(table: &Table) -> Result<Config> {
         packages,
         exclude,
         additional_packages,
-        nix_gui_packages: Vec::new(),
-        nix_wrapped_packages: Vec::new(),
-        nix_flakes: std::collections::BTreeMap::new(),
         backup_tool,
         snapper_config,
         flatpak_scope,
@@ -1557,8 +1467,6 @@ fn extract_config(table: &Table) -> Result<Config> {
         aur_helper,
         sync_sudo,
         auto_commit,
-        nix,
-        nixos: crate::config::NixosConfig::default(),
     })
 }
 
@@ -1590,8 +1498,6 @@ fn extract_packages_optional(table: &Table) -> Result<Vec<PackageEntry>> {
                         name.to_string(),
                         PackageType::Flatpak,
                     ));
-                } else if let Some(name) = pkg_str.strip_prefix("nix:") {
-                    packages.push(PackageEntry::with_type(name.to_string(), PackageType::Nix));
                 } else {
                     packages.push(PackageEntry::Simple(pkg_str));
                 }
@@ -1606,7 +1512,6 @@ fn extract_packages_optional(table: &Table) -> Result<Vec<PackageEntry>> {
                         name,
                         r#type: Some(match pt.as_str() {
                             "flatpak" => PackageType::Flatpak,
-                            "nix" => PackageType::Nix,
                             _ => PackageType::Native,
                         }),
                         remote,

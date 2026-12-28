@@ -258,7 +258,7 @@ impl DefaultsManager {
 
         println!("{}", "Syncing default applications...".bold());
 
-        // Phase 1: Pre-flight validation (NixOS-like)
+        // Phase 1: Pre-flight validation
         let mut validation_errors = Vec::new();
 
         // Validate all high-level app desktop files exist
@@ -301,7 +301,7 @@ impl DefaultsManager {
             }
         }
 
-        // FAIL if any validation errors (NixOS-like behavior)
+        // FAIL if any validation errors
         if !validation_errors.is_empty() {
             eprintln!();
             eprintln!(

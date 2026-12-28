@@ -87,8 +87,8 @@ pub fn save_config(paths: &ConfigPaths, backup_type: &str, json: bool) -> Result
         println!("  {} Copying configuration files...", "→".blue());
     }
 
-    // Copy pointer config(s): config.yaml, config.lua, or config.nix
-    for pointer in ["config.yaml", "config.lua", "config.nix"] {
+    // Copy pointer config(s): config.yaml or config.lua
+    for pointer in ["config.yaml", "config.lua"] {
         let pointer_src = paths.config_dir.join(pointer);
         if pointer_src.exists() {
             fs::copy(&pointer_src, staging_dir.join(pointer))?;
@@ -385,8 +385,8 @@ pub fn restore_config(paths: &ConfigPaths, backup_name: Option<String>, json: bo
         println!("{}", "Restoring configuration files...".blue());
     }
 
-    // Restore pointer config(s): config.yaml, config.lua, or config.nix
-    for pointer in ["config.yaml", "config.lua", "config.nix"] {
+    // Restore pointer config(s): config.yaml or config.lua
+    for pointer in ["config.yaml", "config.lua"] {
         let pointer_src = extract_dir.join(pointer);
         if pointer_src.exists() {
             fs::copy(&pointer_src, paths.config_dir.join(pointer))?;

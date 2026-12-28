@@ -300,20 +300,19 @@ pub fn flatpak_is_installed(pkg: &Package, installed: &HashSet<String>) -> bool 
 
 /// Locate a module by name in the modules directory.
 ///
-/// Supports legacy single-file modules (.yaml/.lua/.nix) and directory-based
-/// modules containing module.yaml, module.lua, or module.nix.
+/// Supports legacy single-file modules (.yaml/.lua) and directory-based
+/// modules containing module.yaml or module.lua.
 pub fn find_module_path(modules_dir: &std::path::Path, module_name: &str) -> Option<std::path::PathBuf> {
     let module_dir = modules_dir.join(module_name);
 
     if module_dir.exists()
         && (module_dir.join("module.yaml").exists()
-            || module_dir.join("module.lua").exists()
-            || module_dir.join("module.nix").exists())
+            || module_dir.join("module.lua").exists())
     {
         return Some(module_dir);
     }
 
-    for ext in ["yaml", "lua", "nix"] {
+    for ext in ["yaml", "lua"] {
         let candidate = modules_dir.join(format!("{}.{}", module_name, ext));
         if candidate.exists() {
             return Some(candidate);
@@ -338,7 +337,7 @@ impl PackageManager {
         let mut packages = Vec::new();
         let mut excluded = HashSet::new();
 
-        // 1. Load base packages (includes nix_packages)
+        // 1. Load base packages
         let base_file = self.paths.base_packages_file();
         if base_file.exists() {
             let base_list = crate::config::load_package_list_any(&base_file)?;
@@ -347,7 +346,7 @@ impl PackageManager {
             }
         }
 
-        // 2. Load declared-packages (created by dcli install/search, includes nix_packages)
+        // 2. Load declared-packages (created by dcli install/search)
         let (preferred_declared, fallback_declared) =
             crate::config::declared_packages_paths(&self.paths)?;
         let declared_packages_file = if preferred_declared.exists() {
@@ -364,7 +363,7 @@ impl PackageManager {
             }
         }
 
-        // 3. Load system-packages-{host}.yaml (created by dcli merge, includes nix_packages)
+        // 3. Load system-packages-{host}.yaml (created by dcli merge)
         let system_packages_file = self
             .paths
             .config_dir
@@ -612,7 +611,6 @@ impl PackageManager {
             }
             PackageType::Flatpak => PackageStatus::NeedsInstall,
             PackageType::Deb => PackageStatus::NeedsInstall,
-            PackageType::Nix => PackageStatus::NeedsInstall,
         }
     }
 }

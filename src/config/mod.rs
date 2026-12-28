@@ -1,6 +1,5 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Main configuration structure for dcli
@@ -131,139 +130,6 @@ pub struct Config {
     #[serde(default)]
     pub auto_commit: bool,
 
-    /// Nix GUI packages installed via nix profile. After sync, dcli creates
-    /// launcher entries for them; the nix graphics stack is used by default.
-    #[serde(default)]
-    pub nix_gui_packages: Vec<NixGuiPackage>,
-
-    /// Nix GUI packages wrapped to use the host GPU libraries (nixGL-style)
-    /// so their GL context works reliably on non-NixOS systems.
-    #[serde(default)]
-    pub nix_wrapped_packages: Vec<NixGuiPackage>,
-
-    /// Named flake inputs referenced by `nix_packages` entries such as
-    /// `"helium#default"`. Home Manager flake mode writes these into
-    /// `flake.nix`; standalone profile mode resolves them to flake installables.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub nix_flakes: BTreeMap<String, NixFlakeInput>,
-
-    /// Nix package manager and home-manager integration
-    #[serde(default)]
-    pub nix: NixConfig,
-
-    /// NixOS system configuration generated into configuration.nix
-    #[serde(default)]
-    pub nixos: NixosConfig,
-}
-
-/// A named flake input declared in dcli's Nix config.
-///
-/// This mirrors the useful parts of a flake input declaration:
-///
-/// ```nix
-/// nix_flakes = {
-///   helium = {
-///     url = "github:amaanq/helium-flake";
-///     rev = "0123456789abcdef0123456789abcdef01234567";
-///     follows = { nixpkgs = "nixpkgs"; };
-///   };
-/// };
-/// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NixFlakeInput {
-    /// Flake URL without a `#` package fragment, e.g.
-    /// `github:amaanq/helium-flake` or `git+https://example.com/flake`.
-    pub url: String,
-
-    /// Optional branch or tag. Mutually exclusive with `rev`.
-    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
-    pub r#ref: Option<String>,
-
-    /// Optional commit revision. Takes precedence over `ref` when both are set;
-    /// validation rejects declaring both.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rev: Option<String>,
-
-    /// Inputs that should follow another input. In Home Manager flake mode this
-    /// is written as `inputs.<name>.inputs.<key>.follows = "<value>";`. In
-    /// standalone profile mode it becomes `--override-input <key> <value>`.
-    /// Not supported for NixOS system modules (getFlake has no override).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub follows: BTreeMap<String, String>,
-
-    /// Import this flake's `nixosModules.default` into the generated NixOS
-    /// system module (and expose it as a `getFlake` binding in
-    /// `dcli-inputs.nix`).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub nixos_module: bool,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-impl NixFlakeInput {
-    /// URL with `ref`/`rev` applied as flake query parameters.
-    pub fn resolved_url(&self) -> String {
-        let url = self.url.trim();
-        let (key, value) = if let Some(rev) = self.rev.as_deref() {
-            ("rev", rev)
-        } else if let Some(reference) = self.r#ref.as_deref() {
-            ("ref", reference)
-        } else {
-            return url.to_string();
-        };
-
-        if value.is_empty() {
-            return url.to_string();
-        }
-
-        let separator = if url.contains('?') { '&' } else { '?' };
-        format!("{}{}{}={}", url, separator, key, value)
-    }
-}
-
-/// A GUI nix package, optionally opting out of the host-library wrapper.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NixGuiPackage {
-    /// Binary/launcher name used for the wrapper and desktop-entry lookup.
-    /// For plain nixpkgs packages this is also the package attribute name.
-    pub name: String,
-
-    /// Wrap the app so it uses the host GPU libraries (default: true).
-    /// Disable for apps that work with the Nix-provided graphics stack;
-    /// some older toolkits (e.g. GTK2) abort when host libraries are mixed in.
-    #[serde(default = "default_gui_wrapper")]
-    pub wrapper: bool,
-
-    /// Optional declared flake input to install this package from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flake: Option<String>,
-
-    /// Flake output attribute path when `flake` is set. Defaults to `default`.
-    /// A full path such as `packages.x86_64-linux.default` is also accepted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub package: Option<String>,
-}
-
-impl NixGuiPackage {
-    /// Package reference used by the install path. Flake-backed GUI entries
-    /// become `"<input>#<attr>"` so the normal Nix package resolver can handle
-    /// them while `name` remains the wrapper/launcher name.
-    pub fn install_reference(&self) -> String {
-        match &self.flake {
-            Some(flake) => format!(
-                "{}#{}",
-                flake,
-                self.package.as_deref().unwrap_or("default")
-            ),
-            None => self.name.clone(),
-        }
-    }
-}
-
-fn default_gui_wrapper() -> bool {
-    true
 }
 
 fn default_snapper_config() -> String {
@@ -272,84 +138,6 @@ fn default_snapper_config() -> String {
 
 fn default_flatpak_scope() -> FlatpakScope {
     FlatpakScope::User
-}
-
-fn default_nixpkgs_channel() -> String {
-    "nixpkgs-unstable".to_string()
-}
-
-fn default_hm_channel() -> String {
-    "release-25.05".to_string()
-}
-
-/// Nix package manager and home-manager configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NixConfig {
-    /// Nix is installed on this system
-    #[serde(default)]
-    pub enabled: bool,
-
-    /// Run home-manager switch during dcli sync
-    #[serde(default)]
-    pub home_manager_enabled: bool,
-
-    /// Use nix profile install for packages (standalone, no home-manager)
-    #[serde(default)]
-    pub nix_profile_enabled: bool,
-
-    /// Manage this NixOS system through a generated NixOS module that
-    /// `configuration.nix` imports. `dcli sync` regenerates the module and
-    /// runs `nixos-rebuild switch`.
-    #[serde(default)]
-    pub nixos_enabled: bool,
-
-    /// Use flakes instead of channels
-    #[serde(default)]
-    pub flake_enabled: bool,
-
-    /// Nixpkgs channel URL/name (default: nixpkgs-unstable)
-    #[serde(default = "default_nixpkgs_channel")]
-    pub nixpkgs_channel: String,
-
-    /// Home-manager channel URL/name (default: release-25.05)
-    #[serde(default = "default_hm_channel")]
-    pub home_manager_channel: String,
-}
-
-impl Default for NixConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            home_manager_enabled: false,
-            nix_profile_enabled: false,
-            nixos_enabled: false,
-            flake_enabled: false,
-            nixpkgs_channel: default_nixpkgs_channel(),
-            home_manager_channel: default_hm_channel(),
-        }
-    }
-}
-
-/// NixOS system-side configuration generated into the dcli-managed NixOS
-/// module. The generated module is imported once from configuration.nix:
-///
-/// ```nix
-/// imports = [ /home/<user>/.config/dcli/nixos/dcli-system.nix ];
-/// ```
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct NixosConfig {
-    /// Packages installed declaratively into `environment.systemPackages`.
-    /// Use this for software that needs system-level configuration; normal
-    /// user applications belong in `nix_packages` (nix profile).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub system_packages: Vec<String>,
-
-    /// Raw NixOS module text contributed to the generated system module.
-    /// Must be a NixOS module: either a function (`{ pkgs, ... }: { ... }`)
-    /// or an attribute set. Use it for services, programs.*, systemd units,
-    /// xdg.portal, virtualisation, and anything else NixOS configures.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config: Option<String>,
 }
 
 impl Config {
@@ -394,26 +182,6 @@ impl Config {
             if !self.enabled_service_profiles.contains(&profile) {
                 self.enabled_service_profiles.push(profile);
             }
-        }
-
-        // Merge nix_gui_packages (deduplicate)
-        for pkg in other.nix_gui_packages {
-            if !self.nix_gui_packages.contains(&pkg) {
-                self.nix_gui_packages.push(pkg);
-            }
-        }
-
-        // Merge nix_wrapped_packages (deduplicate)
-        for pkg in other.nix_wrapped_packages {
-            if !self.nix_wrapped_packages.contains(&pkg) {
-                self.nix_wrapped_packages.push(pkg);
-            }
-        }
-
-        // Merge flake inputs. Values from the main config take precedence over
-        // imported configs for the same input name.
-        for (name, input) in other.nix_flakes {
-            self.nix_flakes.entry(name).or_insert(input);
         }
 
         // Merge COPR repositories (deduplicate)
@@ -1025,10 +793,7 @@ impl PackageEntry {
     pub fn name(&self) -> &str {
         match self {
             PackageEntry::Simple(name) => {
-                // Handle flatpak: and nix: prefix formats
                 if let Some(stripped) = name.strip_prefix("flatpak:") {
-                    stripped
-                } else if let Some(stripped) = name.strip_prefix("nix:") {
                     stripped
                 } else {
                     name
@@ -1043,8 +808,6 @@ impl PackageEntry {
             PackageEntry::Simple(name) => {
                 if name.starts_with("flatpak:") {
                     PackageType::Flatpak
-                } else if name.starts_with("nix:") {
-                    PackageType::Nix
                 } else if is_flatpak_file(name) {
                     // Local bundles and .flatpakref files are flatpaks even
                     // without the `flatpak:` prefix.
@@ -1106,7 +869,7 @@ impl PackageEntry {
     }
 }
 
-/// The type of a package entry (native system package, flatpak, deb, or nix)
+/// The type of a package entry (native system package, flatpak, or deb)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum PackageType {
     /// Native system package (pacman on Arch, apt on Debian, dnf on Fedora, etc.)
@@ -1117,9 +880,6 @@ pub enum PackageType {
     /// Local .deb package file
     #[serde(rename = "deb")]
     Deb,
-    /// Nix package (managed via home-manager)
-    #[serde(rename = "nix")]
-    Nix,
 }
 
 /// The system package manager to use for native package operations
@@ -1148,10 +908,6 @@ pub struct PackageList {
     /// List of local .deb packages to install (filename only, files go in debs/ subdirectory)
     #[serde(default)]
     pub deb_packages: Vec<String>,
-
-    /// List of nix packages managed via home-manager or nix profile
-    #[serde(default)]
-    pub nix_packages: Vec<String>,
 
     /// COPR repositories to enable before installing native packages.
     /// Only used on Fedora/RHEL systems with dnf.
@@ -1203,13 +959,9 @@ pub struct PackageList {
 }
 
 impl PackageList {
-    /// Get all packages including nix_packages entries converted to PackageEntry::WithType
+    /// Get all packages declared in this list
     pub fn all_packages(&self) -> Vec<PackageEntry> {
-        let mut all = self.packages.clone();
-        for np in &self.nix_packages {
-            all.push(PackageEntry::with_type(np.clone(), PackageType::Nix));
-        }
-        all
+        self.packages.clone()
     }
 }
 
@@ -1219,7 +971,6 @@ impl Default for PackageList {
             description: String::new(),
             packages: Vec::new(),
             deb_packages: Vec::new(),
-            nix_packages: Vec::new(),
             copr_repos: Vec::new(),
             exclude: Vec::new(),
             conflicts: Vec::new(),
@@ -1242,46 +993,6 @@ pub enum ModuleStructure {
     Directory(DirectoryModule),
     /// Lua format: single .lua file with dynamic configuration
     Lua(crate::lua::LuaModule),
-    /// Nix format: single .nix file with dynamic configuration
-    Nix(DynamicModule),
-}
-
-/// Dynamic module structure for Nix-based modules
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct DynamicModule {
-    /// Path to the .nix file
-    pub path: PathBuf,
-    pub description: String,
-    pub packages: Vec<PackageEntry>,
-    /// Nix GUI packages (launcher entries; nix graphics stack)
-    pub nix_gui_packages: Vec<NixGuiPackage>,
-    /// Nix GUI packages wrapped for host GPU libraries
-    pub nix_wrapped_packages: Vec<NixGuiPackage>,
-    /// Named flake inputs referenced by nix package entries
-    pub nix_flakes: BTreeMap<String, NixFlakeInput>,
-    /// NixOS system-side configuration contributed by this module
-    pub nixos: NixosConfig,
-    pub deb_packages: Vec<String>,
-    /// COPR repositories to enable before installing native packages
-    pub copr_repos: Vec<String>,
-    pub services: ServicesConfig,
-    pub conflicts: Vec<String>,
-    pub pre_install_hook: Option<String>,
-    pub post_install_hook: Option<String>,
-    pub hook_behavior: String,
-    pub pre_hook_behavior: Option<String>,
-    pub post_hook_behavior: Option<String>,
-    pub post_disable_hook: Option<String>,
-    pub post_disable_behavior: Option<String>,
-    pub run_hooks_as_user: RunHooksAsUser,
-    pub metadata: Option<serde_json::Value>,
-    pub author: Option<String>,
-    pub version: Option<String>,
-    pub category: Option<String>,
-    pub tags: Vec<String>,
-    pub license: Option<String>,
-    pub upstream_url: Option<String>,
 }
 
 impl ModuleStructure {
@@ -1291,7 +1002,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => &content.description,
             ModuleStructure::Directory(dir) => &dir.manifest.description,
             ModuleStructure::Lua(lua) => &lua.description,
-            ModuleStructure::Nix(dyn_mod) => &dyn_mod.description,
         }
     }
 
@@ -1301,7 +1011,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => &content.conflicts,
             ModuleStructure::Directory(dir) => &dir.manifest.conflicts,
             ModuleStructure::Lua(lua) => &lua.conflicts,
-            ModuleStructure::Nix(dyn_mod) => &dyn_mod.conflicts,
         }
     }
 
@@ -1311,7 +1020,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => content.pre_install_hook.as_deref(),
             ModuleStructure::Directory(dir) => dir.manifest.pre_install_hook.as_deref(),
             ModuleStructure::Lua(lua) => lua.pre_install_hook.as_deref(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.pre_install_hook.as_deref(),
         }
     }
 
@@ -1321,7 +1029,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => content.post_install_hook.as_deref(),
             ModuleStructure::Directory(dir) => dir.manifest.post_install_hook.as_deref(),
             ModuleStructure::Lua(lua) => lua.post_install_hook.as_deref(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.post_install_hook.as_deref(),
         }
     }
 
@@ -1331,7 +1038,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => content.post_disable_hook.as_deref(),
             ModuleStructure::Directory(dir) => dir.manifest.post_disable_hook.as_deref(),
             ModuleStructure::Lua(lua) => lua.post_disable_hook.as_deref(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.post_disable_hook.as_deref(),
         }
     }
 
@@ -1352,10 +1058,6 @@ impl ModuleStructure {
                 .post_disable_behavior
                 .as_deref()
                 .unwrap_or(&lua.hook_behavior),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod
-                .post_disable_behavior
-                .as_deref()
-                .unwrap_or(&dyn_mod.hook_behavior),
         }
     }
 
@@ -1366,7 +1068,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => &content.hook_behavior,
             ModuleStructure::Directory(dir) => &dir.manifest.hook_behavior,
             ModuleStructure::Lua(lua) => &lua.hook_behavior,
-            ModuleStructure::Nix(dyn_mod) => &dyn_mod.hook_behavior,
         }
     }
 
@@ -1386,10 +1087,6 @@ impl ModuleStructure {
                 .pre_hook_behavior
                 .as_deref()
                 .unwrap_or(&lua.hook_behavior),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod
-                .pre_hook_behavior
-                .as_deref()
-                .unwrap_or(&dyn_mod.hook_behavior),
         }
     }
 
@@ -1409,10 +1106,6 @@ impl ModuleStructure {
                 .post_hook_behavior
                 .as_deref()
                 .unwrap_or(&lua.hook_behavior),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod
-                .post_hook_behavior
-                .as_deref()
-                .unwrap_or(&dyn_mod.hook_behavior),
         }
     }
 
@@ -1428,41 +1121,6 @@ impl ModuleStructure {
                 all_packages
             }
             ModuleStructure::Lua(lua) => lua.packages.clone(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.packages.clone(),
-        }
-    }
-
-    /// Get Nix GUI packages (empty for non-Nix formats)
-    pub fn nix_gui_packages(&self) -> &[NixGuiPackage] {
-        match self {
-            ModuleStructure::Nix(dyn_mod) => &dyn_mod.nix_gui_packages,
-            _ => &[],
-        }
-    }
-
-    /// Get wrapped Nix GUI packages (empty for non-Nix formats)
-    pub fn nix_wrapped_packages(&self) -> &[NixGuiPackage] {
-        match self {
-            ModuleStructure::Nix(dyn_mod) => &dyn_mod.nix_wrapped_packages,
-            _ => &[],
-        }
-    }
-
-    /// Get flake inputs declared by this module, when it supports them.
-    pub fn nix_flakes(&self) -> Option<&BTreeMap<String, NixFlakeInput>> {
-        match self {
-            ModuleStructure::Nix(dyn_mod) => Some(&dyn_mod.nix_flakes),
-            ModuleStructure::Directory(dir) => Some(&dir.manifest.nix_flakes),
-            _ => None,
-        }
-    }
-
-    /// Get NixOS system-side configuration contributed by this module.
-    pub fn nixos(&self) -> Option<&NixosConfig> {
-        match self {
-            ModuleStructure::Nix(dyn_mod) => Some(&dyn_mod.nixos),
-            ModuleStructure::Directory(dir) => Some(&dir.manifest.nixos),
-            _ => None,
         }
     }
 
@@ -1478,7 +1136,6 @@ impl ModuleStructure {
                 all_debs
             }
             ModuleStructure::Lua(lua) => lua.deb_packages.clone(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.deb_packages.clone(),
         }
     }
 
@@ -1494,7 +1151,6 @@ impl ModuleStructure {
                 repos
             }
             ModuleStructure::Lua(lua) => lua.copr_repos.clone(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.copr_repos.clone(),
         }
     }
 
@@ -1513,12 +1169,6 @@ impl ModuleStructure {
                     .map(|p| p.to_path_buf())
                     .unwrap_or_else(|| PathBuf::from("."))
             }
-            ModuleStructure::Nix(dyn_mod) => {
-                dyn_mod.path
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_else(|| PathBuf::from("."))
-            }
         }
     }
 
@@ -1532,11 +1182,6 @@ impl ModuleStructure {
         matches!(self, ModuleStructure::Lua(_))
     }
 
-    /// Check if this is a Nix/dynamic module
-    pub fn is_nix(&self) -> bool {
-        matches!(self, ModuleStructure::Nix(_))
-    }
-
     /// Get services configuration
     #[allow(dead_code)]
     pub fn services(&self) -> Option<&ServicesConfig> {
@@ -1544,7 +1189,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { .. } => None,
             ModuleStructure::Directory(_) => None,
             ModuleStructure::Lua(lua) => Some(&lua.services),
-            ModuleStructure::Nix(dyn_mod) => Some(&dyn_mod.services),
         }
     }
 
@@ -1554,7 +1198,6 @@ impl ModuleStructure {
             ModuleStructure::Legacy { content, .. } => content.run_hooks_as_user.username(),
             ModuleStructure::Directory(dir) => dir.manifest.run_hooks_as_user.username(),
             ModuleStructure::Lua(lua) => lua.run_hooks_as_user.username(),
-            ModuleStructure::Nix(dyn_mod) => dyn_mod.run_hooks_as_user.username(),
         }
     }
 
@@ -1598,14 +1241,6 @@ pub struct ModuleManifest {
     /// Only used on Fedora/RHEL systems with dnf.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copr_repos: Vec<String>,
-
-    /// Named flake inputs referenced by nix package entries.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub nix_flakes: BTreeMap<String, NixFlakeInput>,
-
-    /// NixOS system-side configuration contributed by this module.
-    #[serde(default)]
-    pub nixos: NixosConfig,
 
     /// Pre-install hook script path (relative to module directory)
     #[serde(default)]
@@ -1768,7 +1403,7 @@ impl ConfigPaths {
         let state_root = config_dir.join("state");
 
         // State is per-host: a shared home directory may be used by several
-        // machines (piknix, fednix, nixnix, ...), and installed-package state
+        // machines (desktop, laptop, ...), and installed-package state
         // from one machine must never drive sync decisions on another.
         //
         // Legacy global state files (state/*.yaml) are intentionally NOT
@@ -1835,42 +1470,12 @@ impl ConfigPaths {
         self.config_dir.join("sources")
     }
 
-    /// Get the home-manager directory
-    pub fn home_manager_dir(&self) -> PathBuf {
-        self.config_dir.join("home-manager")
-    }
-
-    /// Get the directory holding dcli-generated NixOS files.
-    /// `configuration.nix` imports `<nixos_dir>/dcli-system.nix` once.
-    pub fn nixos_dir(&self) -> PathBuf {
-        self.config_dir.join("nixos")
-    }
-
-    /// Generated NixOS module imported by configuration.nix.
-    pub fn nixos_system_file(&self) -> PathBuf {
-        self.nixos_dir().join("dcli-system.nix")
-    }
-
-    /// Generated `builtins.getFlake` bindings imported by the system module.
-    pub fn nixos_inputs_file(&self) -> PathBuf {
-        self.nixos_dir().join("dcli-inputs.nix")
-    }
-
-    /// Extra system packages added imperatively with `dcli install --system`
-    /// (merged into `nixos.system_packages` when the module is generated).
-    pub fn nixos_system_packages_file(&self) -> PathBuf {
-        self.nixos_dir().join("system-packages.yaml")
-    }
-
     /// Get the base packages file (supports both old and new structure)
     pub fn base_packages_file(&self) -> PathBuf {
-        let new_nix = self.config_dir.join("modules").join("base.nix");
         let new_lua = self.config_dir.join("modules").join("base.lua");
         let new_yaml = self.config_dir.join("modules").join("base.yaml");
 
-        if new_nix.exists() {
-            new_nix
-        } else if new_lua.exists() {
+        if new_lua.exists() {
             new_lua
         } else if new_yaml.exists() {
             new_yaml
@@ -1880,53 +1485,34 @@ impl ConfigPaths {
     }
 
     /// Get a host-specific configuration file (supports both old and new structure)
-    /// Now supports .yaml, .lua, and .nix files, preferring lua > nix > yaml.
-    /// Also supports directory-based structure: hosts/{hostname}/host.lua or host.nix
+    /// Supports .yaml and .lua files, preferring lua > yaml.
+    /// Also supports directory-based structure: hosts/{hostname}/host.lua
     pub fn host_packages_file(&self, hostname: &str) -> PathBuf {
         let host_dir = self.config_dir.join("hosts").join(hostname);
 
         // Check for directory structure
         if host_dir.is_dir() {
-            let nix_config = self.config_dir.join("config.nix");
-            let lua_config = self.config_dir.join("config.lua");
-
-            // In Nix mode, prefer host.nix; in Lua mode, prefer host.lua
-            if nix_config.exists() && !lua_config.exists() {
-                let host_nix = host_dir.join("host.nix");
-                if host_nix.exists() {
-                    return host_nix;
-                }
-            }
             return host_dir.join("host.lua");
         }
 
         let lua_filename = format!("{}.lua", hostname);
-        let nix_filename = format!("{}.nix", hostname);
         let yaml_filename = format!("{}.yaml", hostname);
 
         let new_lua_path = self.config_dir.join("hosts").join(&lua_filename);
-        let new_nix_path = self.config_dir.join("hosts").join(&nix_filename);
         let new_yaml_path = self.config_dir.join("hosts").join(&yaml_filename);
 
         if new_lua_path.exists() {
             return new_lua_path;
-        }
-        if new_nix_path.exists() {
-            return new_nix_path;
         }
         if new_yaml_path.exists() {
             return new_yaml_path;
         }
 
         let old_lua_path = self.packages_dir.join("hosts").join(&lua_filename);
-        let old_nix_path = self.packages_dir.join("hosts").join(&nix_filename);
         let old_yaml_path = self.packages_dir.join("hosts").join(&yaml_filename);
 
         if old_lua_path.exists() {
             return old_lua_path;
-        }
-        if old_nix_path.exists() {
-            return old_nix_path;
         }
         if old_yaml_path.exists() {
             return old_yaml_path;
@@ -1952,32 +1538,19 @@ impl Default for ConfigPaths {
 pub enum ConfigMode {
     Yaml,
     Lua,
-    Nix,
 }
 
 /// Detect the active config mode by checking which config files exist.
-/// Errors if both config.lua and config.nix exist.
 #[allow(dead_code)]
 pub fn detect_config_mode(paths: &ConfigPaths) -> Result<ConfigMode> {
     let lua_config = paths.config_dir.join("config.lua");
-    let nix_config = paths.config_dir.join("config.nix");
     let yaml_config = &paths.config_file;
 
     let has_lua = lua_config.exists();
-    let has_nix = nix_config.exists();
     let has_yaml = yaml_config.exists();
-
-    if has_lua && has_nix {
-        anyhow::bail!(
-            "Cannot have both config.lua and config.nix. Please remove one.\n\
-             Run 'dcli init --lua' for Lua or 'dcli init --nix' for Nix."
-        );
-    }
 
     if has_lua {
         Ok(ConfigMode::Lua)
-    } else if has_nix {
-        Ok(ConfigMode::Nix)
     } else if has_yaml {
         Ok(ConfigMode::Yaml)
     } else {
@@ -1985,20 +1558,11 @@ pub fn detect_config_mode(paths: &ConfigPaths) -> Result<ConfigMode> {
     }
 }
 
-/// Resolve the effective config file path (config.lua, config.nix, host file, or config.yaml).
+/// Resolve the effective config file path (config.lua, host file, or config.yaml).
 pub fn resolve_config_path(paths: &ConfigPaths) -> Result<PathBuf> {
     // Check for config.lua first
     let lua_config_file = paths.config_dir.join("config.lua");
     if lua_config_file.exists() {
-        // Check that config.nix doesn't also exist
-        let nix_config_file = paths.config_dir.join("config.nix");
-        if nix_config_file.exists() {
-            anyhow::bail!(
-                "Cannot have both config.lua and config.nix. Please remove one.\n\
-                 Run 'dcli init --lua' for Lua or 'dcli init --nix' for Nix."
-            );
-        }
-
         if let Some(hostname) = crate::lua::detect_pointer_lua_config(&lua_config_file)? {
             let host_file = paths.host_packages_file(&hostname);
             if !host_file.exists() {
@@ -2010,26 +1574,6 @@ pub fn resolve_config_path(paths: &ConfigPaths) -> Result<PathBuf> {
             return Ok(host_file);
         }
         return Ok(lua_config_file);
-    }
-
-    // Check for config.nix next
-    let nix_config_file = paths.config_dir.join("config.nix");
-    if nix_config_file.exists() {
-        if crate::nix_eval::is_nix_installed() {
-            if let Some(hostname) = crate::nix_eval::detect_pointer_nix_config_file(&nix_config_file)? {
-                let host_file = paths.host_packages_file(&hostname);
-                if !host_file.exists() {
-                    anyhow::bail!(
-                        "Host file not found: {:?}\nconfig.nix is a pointer but host file doesn't exist",
-                        host_file
-                    );
-                }
-                return Ok(host_file);
-            }
-            return Ok(nix_config_file);
-        } else {
-            eprintln!("config.nix found but nix is not installed. Falling back to config.yaml.");
-        }
     }
 
     // Fall back to config.yaml
@@ -2061,22 +1605,13 @@ pub fn is_lua_config(paths: &ConfigPaths) -> Result<bool> {
     Ok(config_path.extension().and_then(|e| e.to_str()) == Some("lua"))
 }
 
-/// Check if the active config file is Nix-based.
-pub fn is_nix_config(paths: &ConfigPaths) -> Result<bool> {
-    let config_path = resolve_config_path(paths)?;
-    Ok(config_path.extension().and_then(|e| e.to_str()) == Some("nix"))
-}
-
 /// Get preferred and fallback declared-packages paths based on config format.
 /// Prefers host directory structure (hosts/{hostname}/) when the config uses
 /// directory-based hosts. Falls back to modules/ for file-based hosts or legacy configs.
 pub fn declared_packages_paths(paths: &ConfigPaths) -> Result<(PathBuf, PathBuf)> {
     let prefer_lua = is_lua_config(paths).unwrap_or(false);
-    let prefer_nix = is_nix_config(paths).unwrap_or(false);
 
-    let (preferred_ext, fallback_ext) = if prefer_nix {
-        ("nix", "yaml")
-    } else if prefer_lua {
+    let (preferred_ext, fallback_ext) = if prefer_lua {
         ("lua", "yaml")
     } else {
         ("yaml", "lua")
@@ -2088,7 +1623,7 @@ pub fn declared_packages_paths(paths: &ConfigPaths) -> Result<(PathBuf, PathBuf)
         .parent()
         .map(|p| {
             p.is_dir()
-                && (host_filename == "host.lua" || host_filename == "host.nix")
+                && host_filename == "host.lua"
                 && config_path.starts_with(paths.hosts_dir())
         })
         .unwrap_or(false);
@@ -2124,14 +1659,9 @@ pub fn load_config(paths: &ConfigPaths) -> Result<Config> {
 
     // If the loaded config is from a host directory, check for companion packages file
     if let Some(parent) = config_path.parent() {
-        let packages_nix = parent.join("packages.nix");
         let packages_lua = parent.join("packages.lua");
         let packages_yaml = parent.join("packages.yaml");
-        if packages_nix.exists() {
-            if let Ok(pkg_list) = load_package_list_any(&packages_nix) {
-                config.packages.extend(pkg_list.packages);
-            }
-        } else if packages_lua.exists() {
+        if packages_lua.exists() {
             if let Ok(pkg_list) = load_package_list_any(&packages_lua) {
                 config.packages.extend(pkg_list.packages);
             }
@@ -2180,14 +1710,11 @@ fn is_pointer_config_raw(yaml_content: &str) -> bool {
 }
 
 /// Load a config file from a specific path (used for host files)
-/// Supports YAML, Lua, and Nix config files based on extension
+/// Supports YAML and Lua config files based on extension
 fn load_config_from_file(paths: &ConfigPaths, file_path: &Path) -> Result<Config> {
     let extension = file_path.extension().and_then(|e| e.to_str());
 
     let config = match extension {
-        Some("nix") => {
-            crate::nix_eval::load_nix_config(file_path)?
-        }
         Some("lua") => {
             let content = std::fs::read_to_string(file_path)
                 .context(format!("Failed to read Lua config: {:?}", file_path))?;
@@ -2249,7 +1776,6 @@ fn load_config_with_imports(
     // Load the main config based on file extension
     let extension = config_path.extension().and_then(|e| e.to_str());
     let mut config: Config = match extension {
-        Some("nix") => crate::nix_eval::load_nix_config(config_path)?,
         Some("lua") => crate::lua::load_lua_config(config_path)?,
         Some("yaml") | Some("yml") | None => {
             let content = std::fs::read_to_string(config_path)
@@ -2316,52 +1842,24 @@ pub fn load_package_list<P: AsRef<Path>>(path: P) -> Result<PackageList> {
     serde_yaml::from_str(&content).context("Failed to parse package list YAML")
 }
 
-/// Load a package list from YAML, Lua, or Nix based on file extension.
+/// Load a package list from YAML or Lua based on file extension.
 pub fn load_package_list_any<P: AsRef<Path>>(path: P) -> Result<PackageList> {
     let path = path.as_ref();
     let extension = path.extension().and_then(|e| e.to_str());
 
     match extension {
         Some("lua") => load_package_list_lua(path),
-        Some("nix") => load_package_list_nix(path),
         Some("yaml") | Some("yml") | None => load_package_list(path),
         _ => anyhow::bail!("Unsupported package list type: {:?}", path),
     }
 }
 
-fn load_package_list_nix(path: &Path) -> Result<PackageList> {
-    let nix_module = crate::nix_eval::load_nix_module(path)?;
-
-    Ok(PackageList {
-        description: nix_module.description,
-        packages: nix_module.packages,
-        deb_packages: nix_module.deb_packages,
-        nix_packages: Vec::new(),
-        copr_repos: nix_module.copr_repos,
-        exclude: Vec::new(),
-        conflicts: nix_module.conflicts,
-        pre_install_hook: nix_module.pre_install_hook,
-        post_install_hook: nix_module.post_install_hook,
-        hook_behavior: nix_module.hook_behavior,
-        pre_hook_behavior: nix_module.pre_hook_behavior,
-        post_hook_behavior: nix_module.post_hook_behavior,
-        run_hooks_as_user: nix_module.run_hooks_as_user,
-        post_disable_hook: nix_module.post_disable_hook,
-        post_disable_behavior: nix_module.post_disable_behavior,
-    })
-}
-
-/// Write a package list to YAML, Lua, or Nix based on file extension.
+/// Write a package list to YAML or Lua based on file extension.
 pub fn write_package_list_any<P: AsRef<Path>>(path: P, list: &PackageList) -> Result<()> {
     let path = path.as_ref();
     let extension = path.extension().and_then(|e| e.to_str());
 
     match extension {
-        Some("nix") => {
-            let content = package_list_to_nix(list);
-            std::fs::write(path, content)
-                .context(format!("Failed to write package list: {:?}", path))?;
-        }
         Some("lua") => {
             let content = package_list_to_lua(list);
             std::fs::write(path, content)
@@ -2385,7 +1883,6 @@ fn load_package_list_lua(path: &Path) -> Result<PackageList> {
         description: lua_module.description,
         packages: lua_module.packages,
         deb_packages: lua_module.deb_packages,
-        nix_packages: Vec::new(),
         copr_repos: lua_module.copr_repos,
         exclude: Vec::new(),
         conflicts: lua_module.conflicts,
@@ -2542,10 +2039,6 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
         let extension = path.extension().and_then(|e| e.to_str());
 
         match extension {
-            Some("nix") => {
-                let nix_module = crate::nix_eval::load_nix_module_as_module_structure(path)?;
-                Ok(nix_module)
-            }
             Some("lua") => {
                 let lua_module = crate::lua::load_lua_module(path)?;
                 Ok(ModuleStructure::Lua(lua_module))
@@ -2562,20 +2055,12 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
             }
         }
     } else if path.is_dir() {
-        let nix_manifest_path = path.join("module.nix");
         let lua_manifest_path = path.join("module.lua");
         let yaml_manifest_path = path.join("module.yaml");
         let mut inline_packages: Vec<PackageEntry> = Vec::new();
 
         let mut inline_deb_packages: Vec<String> = Vec::new();
-        let manifest: ModuleManifest = if nix_manifest_path.exists() {
-            log::debug!("Loading Nix manifest: {:?}", nix_manifest_path);
-            let (manifest, pkgs, debs) =
-                crate::nix_eval::load_nix_directory_module(&nix_manifest_path)?;
-            inline_packages = pkgs;
-            inline_deb_packages = debs;
-            manifest
-        } else if lua_manifest_path.exists() {
+        let manifest: ModuleManifest = if lua_manifest_path.exists() {
             log::debug!("Loading Lua manifest: {:?}", lua_manifest_path);
             let lua_dir = crate::lua::load_lua_directory_module(&lua_manifest_path)?;
             inline_packages = lua_dir.packages;
@@ -2590,7 +2075,7 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
             let discovered_files = discover_package_files(path)?;
             if discovered_files.is_empty() {
                 anyhow::bail!(
-                    "Directory module must contain 'module.nix', 'module.lua', 'module.yaml', or package files: {:?}",
+                    "Directory module must contain 'module.lua', 'module.yaml', or package files: {:?}",
                     path
                 );
             }
@@ -2611,8 +2096,6 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
                 dotfiles_sync: None,
                 conflicts: Vec::new(),
                 copr_repos: Vec::new(),
-                nix_flakes: BTreeMap::new(),
-                nixos: Default::default(),
                 pre_install_hook: None,
                 post_install_hook: None,
                 hook_behavior: "ask".to_string(),
@@ -2657,8 +2140,7 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
                 description: "Packages defined in module.lua".to_string(),
                 packages: inline_packages,
                 deb_packages: inline_deb_packages,
-                nix_packages: Vec::new(),
-                copr_repos: Vec::new(),
+                    copr_repos: Vec::new(),
                 exclude: Vec::new(),
                 conflicts: Vec::new(),
                 pre_install_hook: None,
@@ -2700,12 +2182,11 @@ pub fn load_module<P: AsRef<Path>>(path: P) -> Result<ModuleStructure> {
     }
 }
 
-/// Discover package files in a module directory (excludes module.yaml/module.nix/module.lua)
+/// Discover package files in a module directory (excludes module.yaml/module.lua)
 fn discover_package_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let excluded = [
         std::ffi::OsStr::new("module.yaml"),
-        std::ffi::OsStr::new("module.nix"),
         std::ffi::OsStr::new("module.lua"),
     ];
 
@@ -2715,7 +2196,7 @@ fn discover_package_files(dir: &Path) -> Result<Vec<PathBuf>> {
 
         if path.is_file() && !excluded.contains(&path.file_name().unwrap_or_default()) {
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if ext == "yaml" || ext == "nix" || ext == "lua" {
+                if ext == "yaml" || ext == "lua" {
                     files.push(path);
                 }
             }
@@ -3023,51 +2504,6 @@ pub fn validate_module(module: &ModuleStructure, module_name: &str) -> ModuleVal
                 }
             }
         }
-        ModuleStructure::Nix(dyn_mod) => {
-            if dyn_mod.description.is_empty() {
-                result
-                    .warnings
-                    .push("Module has no description".to_string());
-            }
-
-            let mut seen = std::collections::HashSet::new();
-            for pkg in &dyn_mod.packages {
-                let name = pkg.name();
-                if !seen.insert(name) {
-                    result.errors.push(format!("Duplicate package: {}", name));
-                }
-            }
-
-            if let Some(hook) = &dyn_mod.pre_install_hook {
-                if !hook.is_empty() {
-                    let hook_path = dyn_mod
-                        .path
-                        .parent()
-                        .map(|p| p.join(hook))
-                        .unwrap_or_else(|| std::path::PathBuf::from(hook));
-                    if !hook_path.exists() {
-                        result
-                            .errors
-                            .push(format!("pre_install_hook script not found: {}", hook));
-                    }
-                }
-            }
-
-            if let Some(hook) = &dyn_mod.post_install_hook {
-                if !hook.is_empty() {
-                    let hook_path = dyn_mod
-                        .path
-                        .parent()
-                        .map(|p| p.join(hook))
-                        .unwrap_or_else(|| std::path::PathBuf::from(hook));
-                    if !hook_path.exists() {
-                        result
-                            .errors
-                            .push(format!("post_install_hook script not found: {}", hook));
-                    }
-                }
-            }
-        }
     }
 
     result
@@ -3233,63 +2669,6 @@ pub fn resolve_aur_helper(config: &Config) -> Result<String> {
     )
 }
 
-/// Serialize a PackageList to Nix format
-pub fn package_list_to_nix(list: &PackageList) -> String {
-    let mut out = String::new();
-    out.push_str("{ system, pkgs }:\n\n{\n");
-
-    if !list.description.is_empty() {
-        out.push_str(&format!("  description = \"{}\";\n", list.description));
-    }
-
-    out.push_str("  packages = [\n");
-    for entry in &list.packages {
-        out.push_str(&format!("    \"{}\"\n", entry.name()));
-    }
-    out.push_str("  ];\n");
-
-    if !list.copr_repos.is_empty() {
-        out.push_str("  copr_repos = [\n");
-        for repo in &list.copr_repos {
-            out.push_str(&format!("    \"{}\"\n", repo));
-        }
-        out.push_str("  ];\n");
-    }
-
-    if !list.exclude.is_empty() {
-        out.push_str("  exclude = [\n");
-        for e in &list.exclude {
-            out.push_str(&format!("    \"{}\"\n", e));
-        }
-        out.push_str("  ];\n");
-    }
-
-    if !list.conflicts.is_empty() {
-        out.push_str("  conflicts = [\n");
-        for c in &list.conflicts {
-            out.push_str(&format!("    \"{}\"\n", c));
-        }
-        out.push_str("  ];\n");
-    }
-
-    if let Some(ref hook) = list.pre_install_hook {
-        out.push_str(&format!("  pre_install_hook = \"{}\";\n", hook));
-    }
-    if let Some(ref hook) = list.post_install_hook {
-        out.push_str(&format!("  post_install_hook = \"{}\";\n", hook));
-    }
-
-    if !list.hook_behavior.is_empty() && list.hook_behavior != "ask" {
-        out.push_str(&format!(
-            "  hook_behavior = \"{}\";\n",
-            list.hook_behavior
-        ));
-    }
-
-    out.push_str("}\n");
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3421,28 +2800,6 @@ packages:
     }
 
     #[test]
-    fn test_package_list_all_packages_includes_nix() {
-        let list = PackageList {
-            packages: vec![
-                PackageEntry::Simple("htop".to_string()),
-            ],
-            nix_packages: vec!["ripgrep".to_string(), "bat".to_string()],
-            ..PackageList::default()
-        };
-        let all = list.all_packages();
-        assert_eq!(all.len(), 3);
-        // First entry should be the regular package "htop" (Native)
-        assert_eq!(all[0].name(), "htop");
-        assert_eq!(all[0].package_type(), PackageType::Native);
-        // Second entry should be "ripgrep" (Nix)
-        assert_eq!(all[1].name(), "ripgrep");
-        assert_eq!(all[1].package_type(), PackageType::Nix);
-        // Third entry should be "bat" (Nix)
-        assert_eq!(all[2].name(), "bat");
-        assert_eq!(all[2].package_type(), PackageType::Nix);
-    }
-
-    #[test]
     fn test_config_parses_and_merges_copr_repos() {
         let mut config: Config = serde_yaml::from_str(
             "host: desktop\ncopr_repos:\n  - owner/project\n  - other/repo\n",
@@ -3475,10 +2832,6 @@ packages:
         let lua = package_list_to_lua(&list);
         assert!(lua.contains("copr_repos = {"), "{lua}");
         assert!(lua.contains("\"owner/project\""), "{lua}");
-
-        let nix = package_list_to_nix(&list);
-        assert!(nix.contains("copr_repos = ["), "{nix}");
-        assert!(nix.contains("\"owner/project\""), "{nix}");
 
         let yaml = serde_yaml::to_string(&list).unwrap();
         assert!(yaml.contains("copr_repos:"), "{yaml}");

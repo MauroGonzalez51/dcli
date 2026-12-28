@@ -5,7 +5,6 @@ use std::process::Command;
 
 use crate::commands::update_check;
 use crate::config::{load_config, ConfigPaths};
-use crate::nix;
 
 pub fn run(
     paths: &ConfigPaths,
@@ -18,38 +17,6 @@ pub fn run(
     // Load config and create backend
     let config = load_config(paths)?;
 
-    // NixOS: no native package manager. `dcli update` upgrades the nix profile,
-    // regenerates the system module, and runs nixos-rebuild switch --upgrade
-    // when `nix.nixos_enabled` is set.
-    if crate::nix::nixos::is_nixos() {
-        if check {
-            println!();
-            println!(
-                "{}",
-                "NixOS updates are applied with 'dcli update' (nix profile + nixos-rebuild --upgrade)."
-                    .blue()
-            );
-            println!("Run 'dcli update' to apply them.");
-            return Ok(());
-        }
-
-        if config.nix.enabled
-            && config.nix.nix_profile_enabled
-            && !config.nix.home_manager_enabled
-        {
-            crate::nix::nix_profile_upgrade(json)?;
-        }
-
-        if config.nix.nixos_enabled {
-            return crate::commands::build::run(
-                paths,
-                crate::nix::nixos::RebuildAction::Update,
-                json,
-            );
-        }
-        return Ok(());
-    }
-
     let backend = crate::backend::create_backend(&config)?;
 
 
@@ -58,7 +25,7 @@ pub fn run(
             println!();
             println!("{}", "Checking for updates...".blue().bold());
         }
-        let report = update_check::collect(paths, &config, backend.as_ref());
+        let report = update_check::collect(&config, backend.as_ref());
         update_check::print_report(&report, json)?;
 
         if report.total_updates() == 0 {
@@ -171,88 +138,6 @@ pub fn run(
         }
     }
 
-    // Update Nix/Home Manager if enabled
-    if config.nix.enabled && config.nix.home_manager_enabled {
-        if nix::is_nix_installed() && nix::is_home_manager_installed() {
-            println!();
-            println!("{}", "=== Nix / Home Manager Update ===".blue().bold());
-
-            match nix::home_manager_update(paths, &config) {
-                Ok(()) => {
-                    println!();
-                    println!("{}", "✓ Nix / Home Manager update complete!".green());
-                }
-                Err(e) => {
-                    println!();
-                    println!(
-                        "{}",
-                        format!("⚠ Nix / Home Manager update completed with errors: {}", e).yellow()
-                    );
-                    println!("{}", "  Continuing with system update...".yellow());
-                }
-            }
-        } else {
-            println!();
-            println!(
-                "{}",
-                "⚠ Nix/Home Manager is enabled in config but not installed. Run 'dcli nix install' first."
-                    .yellow()
-            );
-        }
-    }
-
-    // Update Nix Profile if enabled (standalone, no home-manager)
-    if config.nix.enabled && config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-        if nix::is_nix_installed() {
-            println!();
-            println!("{}", "=== Nix Profile Update ===".blue().bold());
-
-            // If flakes are enabled, update flake inputs first
-            if config.nix.flake_enabled {
-                println!("{}", "  Updating nixpkgs flake input...".blue());
-                let flake_status = std::process::Command::new("nix")
-                    .args(["flake", "update", "nixpkgs"])
-                    .stdin(std::process::Stdio::inherit())
-                    .stdout(std::process::Stdio::inherit())
-                    .stderr(std::process::Stdio::inherit())
-                    .status()
-                    .context("Failed to update nixpkgs flake input")?;
-
-                if !flake_status.success() {
-                    println!("{}", "⚠ Failed to update nixpkgs flake input, continuing with upgrade...".yellow());
-                }
-                println!();
-            }
-
-            match nix::nix_profile_upgrade(false) {
-                Ok(true) => {
-                    println!();
-                    println!("{}", "✓ Nix Profile update complete!".green());
-                }
-                Ok(false) => {
-                    println!();
-                    println!(
-                        "{}",
-                        "⚠ Nix Profile update completed with errors".yellow()
-                    );
-                }
-                Err(e) => {
-                    println!();
-                    println!(
-                        "{}",
-                        format!("⚠ Nix Profile update failed: {}", e).yellow()
-                    );
-                }
-            }
-        } else {
-            println!();
-            println!(
-                "{}",
-                "⚠ Nix is enabled in config but not installed. Install Nix to use nix profile."
-                    .yellow()
-            );
-        }
-    }
     // Run post-update hook
     if !no_hooks {
         run_post_update_hook(paths, &config)?;

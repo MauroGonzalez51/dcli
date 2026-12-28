@@ -38,7 +38,6 @@ struct SyncSummary {
     to_remove: usize,
     flatpak_to_install: usize,
     flatpak_to_remove: usize,
-    nix_to_remove: usize,
 }
 
 #[derive(Serialize)]
@@ -47,7 +46,6 @@ struct SyncActions {
     remove: Vec<String>,
     flatpak_install: Vec<String>,
     flatpak_remove: Vec<String>,
-    nix_remove: Vec<String>,
 }
 
 /// State tracking for sequential module processing
@@ -123,21 +121,17 @@ fn load_module_by_name(
     let modules_dir = paths.modules_dir();
     let module_yaml = modules_dir.join(format!("{}.yaml", module_name));
     let module_lua = modules_dir.join(format!("{}.lua", module_name));
-    let module_nix = modules_dir.join(format!("{}.nix", module_name));
     let module_dir = modules_dir.join(module_name);
 
     let module_path = if module_dir.exists()
         && (module_dir.join("module.yaml").exists()
-            || module_dir.join("module.lua").exists()
-            || module_dir.join("module.nix").exists())
+            || module_dir.join("module.lua").exists())
     {
         module_dir
     } else if module_yaml.exists() {
         module_yaml
     } else if module_lua.exists() {
         module_lua
-    } else if module_nix.exists() {
-        module_nix
     } else {
         return Err(anyhow!("Module '{}' not found", module_name));
     };
@@ -632,7 +626,6 @@ fn sync_modules_sequential(
                     PackageType::Native => !installed_pacman_map.contains_key(&pkg.name),
                     PackageType::Flatpak => !flatpak_is_installed(pkg, &installed_flatpak_set),
                     PackageType::Deb => false,
-                    PackageType::Nix => false,
                 })
                 .collect();
 
@@ -847,49 +840,27 @@ fn sync_modules_sequential(
 struct PrunePlan {
     native: Vec<String>,
     flatpak: Vec<String>,
-    nix: Vec<String>,
 }
 
 impl PrunePlan {
     fn is_empty(&self) -> bool {
-        self.native.is_empty() && self.flatpak.is_empty() && self.nix.is_empty()
+        self.native.is_empty() && self.flatpak.is_empty()
     }
-}
-
-/// Normalize a nix package reference to the name used by `nix profile`.
-///
-/// Shared with `nix::nix_profile_element_name` so a flake reference
-/// (`git+file:///repo#kinetic-we`) matches the profile element it produces.
-fn normalize_nix_package_name(name: &str) -> String {
-    crate::nix::nix_profile_element_name(name)
 }
 
 /// Build a prune plan.
 ///
 /// Native and flatpak packages come from the previous state file (only
-/// packages dcli actually manages are ever removed). Nix packages are matched
-/// against the live profile instead: unlike the native state file, the profile
-/// is not rewritten after every sync, so a package removed from the host
-/// config is still pruned reliably.
+/// packages dcli actually manages are ever removed).
 fn build_prune_plan(
     paths: &ConfigPaths,
     config: &Config,
     declared: &[Package],
     installed_native: &HashMap<String, String>,
     installed_flatpak: &HashSet<String>,
-    nix_specs: &[crate::nix::ResolvedNixPackage],
 ) -> PrunePlan {
     let declared_names: HashSet<&str> = declared.iter().map(|p| p.name.as_str()).collect();
     let excluded: HashSet<&str> = config.exclude.iter().map(|s| s.as_str()).collect();
-
-    // Nix names can be written as bare attrs, store paths, or flake refs.
-    // Normalize them so a declared package is never mistaken for a stale
-    // profile entry.
-    let excluded_nix: HashSet<String> = config
-        .exclude
-        .iter()
-        .map(|name| normalize_nix_package_name(name))
-        .collect();
 
     let mut plan = PrunePlan::default();
 
@@ -907,9 +878,6 @@ fn build_prune_plan(
                         plan.flatpak.push(state_pkg.name);
                     }
                 }
-                // Nix packages are diffed against the live profile below, so
-                // they must never be routed to the native package manager.
-                Some("nix") => {}
                 _ => {
                     if installed_native.contains_key(&state_pkg.name) {
                         plan.native.push(state_pkg.name);
@@ -919,25 +887,10 @@ fn build_prune_plan(
         }
     }
 
-    if config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-        if let Ok(elements) = crate::nix::list_nix_profile_elements() {
-            for element in elements {
-                let declared_here = nix_specs
-                    .iter()
-                    .any(|spec| crate::nix::profile_element_matches(&element, spec));
-                if !declared_here && !excluded_nix.contains(&element.name) {
-                    plan.nix.push(element.name);
-                }
-            }
-        }
-    }
-
     plan.native.sort();
     plan.native.dedup();
     plan.flatpak.sort();
     plan.flatpak.dedup();
-    plan.nix.sort();
-    plan.nix.dedup();
 
     plan
 }
@@ -970,19 +923,12 @@ fn compute_prune_plan(paths: &ConfigPaths, config: &Config) -> Result<PrunePlan>
         .into_iter()
         .collect();
 
-    let nix_specs = if config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-        crate::nix::collect_nix_package_specs(config, paths)?
-    } else {
-        Vec::new()
-    };
-
     Ok(build_prune_plan(
         paths,
         config,
         &declared,
         &installed_native,
         &installed_flatpak,
-        &nix_specs,
     ))
 }
 
@@ -1003,13 +949,6 @@ fn print_prune_plan(plan: &PrunePlan) {
         }
     }
 
-    if !plan.nix.is_empty() {
-        println!();
-        println!("{}", "Nix packages to remove:".yellow());
-        for pkg in &plan.nix {
-            println!("  {}", pkg);
-        }
-    }
 }
 
 /// Remove everything in the plan, using the appropriate package manager.
@@ -1055,16 +994,6 @@ fn apply_prune_plan(config: &Config, plan: &PrunePlan, json: bool) -> Result<()>
         }
     }
 
-    if !plan.nix.is_empty() {
-        if !json {
-            println!();
-            println!("{}", "Removing nix packages...".blue());
-        }
-
-        let pkg_refs: Vec<&str> = plan.nix.iter().map(|s| s.as_str()).collect();
-        crate::nix::nix_profile_remove_packages(&pkg_refs, json)?;
-    }
-
     Ok(())
 }
 
@@ -1078,9 +1007,8 @@ pub fn run(
     force_dotfiles: bool,
     json: bool,
     auto_commit: bool,
-    no_system: bool,
 ) -> Result<()> {
-    // Pre-flight validation check (similar to NixOS rebuild)
+    // Pre-flight validation check
     if !json {
         println!("{}", "Running pre-flight validation...".blue());
     }
@@ -1207,19 +1135,6 @@ pub fn run(
                         }
                     }
 
-                    // Preview nix profile changes (not part of the package summary)
-                    if config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-                        sync_nix_profile(paths, &config, true, json)?;
-                    }
-
-                    if config.nix.nixos_enabled {
-                        println!();
-                        println!(
-                            "{} would regenerate {} and run nixos-rebuild switch",
-                            "→".blue(),
-                            paths.nixos_system_file().display()
-                        );
-                    }
 
                     println!();
                     println!("{}", "Dry run - no changes made".blue());
@@ -1247,26 +1162,8 @@ pub fn run(
                 sync_defaults(paths, &config, json)?;
             }
 
-            // Sync Home Manager (nix packages)
-            if !dry_run && config.nix.home_manager_enabled {
-                sync_home_manager(paths, &config, json)?;
-            }
-
-            // Sync Nix Profile (standalone, no home-manager)
-            if !dry_run && config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-                sync_nix_profile(paths, &config, dry_run, json)?;
-            }
-
-            // NixOS: regenerate the dcli system module and run nixos-rebuild.
-            // Runs after module hooks so one-time setup (e.g. the KineticWE
-            // greeter marker) is visible to the generated module.
-            if !dry_run && !no_system && config.nix.nixos_enabled {
-                crate::commands::build::sync_system(paths, &config, json)?;
-            }
-
             // Prune packages that were removed from the config or disabled
-            // modules. Native/flatpak use the tracked state; nix uses the live
-            // profile.
+            // modules, using the tracked state.
             if should_prune {
                 println!();
                 println!("{}", "Checking for packages to prune...".bold());
@@ -1402,23 +1299,10 @@ pub fn run(
             PackageType::Deb => {
                 // Deb packages are handled separately via their file paths
             }
-            PackageType::Nix => {
-                // Nix packages are handled by home-manager during sync
-            }
         }
     }
 
-    // Build the prune plan: tracked native/flatpak packages plus nix profile
-    // packages that are no longer declared.
-    let nix_specs = if should_prune
-        && config.nix.nix_profile_enabled
-        && !config.nix.home_manager_enabled
-    {
-        crate::nix::collect_nix_package_specs(&config, paths)?
-    } else {
-        Vec::new()
-    };
-
+    // Build the prune plan from tracked native/flatpak packages.
     let prune_plan = if should_prune {
         build_prune_plan(
             paths,
@@ -1426,7 +1310,6 @@ pub fn run(
             &declared,
             &installed_pacman_map,
             &installed_flatpak_set,
-            &nix_specs,
         )
     } else {
         PrunePlan::default()
@@ -1446,14 +1329,12 @@ pub fn run(
                 to_remove: prune_plan.native.len(),
                 flatpak_to_install: flatpak_to_install.len(),
                 flatpak_to_remove: prune_plan.flatpak.len(),
-                nix_to_remove: prune_plan.nix.len(),
             },
             actions: SyncActions {
                 install: to_install.clone(),
                 remove: prune_plan.native.clone(),
                 flatpak_install: flatpak_to_install.iter().map(|p| p.name.clone()).collect(),
                 flatpak_remove: prune_plan.flatpak.clone(),
-                nix_remove: prune_plan.nix.clone(),
             },
         };
         println!("{}", serde_json::to_string_pretty(&output)?);
@@ -1551,21 +1432,6 @@ pub fn run(
                 Err(e) => {
                     log::warn!("Failed to preview service changes: {}", e);
                 }
-            }
-
-            // Preview nix profile changes (not part of the package summary)
-            if config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-                sync_nix_profile(paths, &config, true, json)?;
-            }
-
-            // Preview NixOS system changes
-            if config.nix.nixos_enabled {
-                println!();
-                println!(
-                    "{} would regenerate {} and run nixos-rebuild switch",
-                    "→".blue(),
-                    paths.nixos_system_file().display()
-                );
             }
 
             println!();
@@ -1684,26 +1550,9 @@ pub fn run(
         crate::commands::source::sync_sources(paths)?;
     }
 
-    // Sync Home Manager (nix packages)
-    if !dry_run && config.nix.home_manager_enabled {
-        sync_home_manager(paths, &config, json)?;
-    }
-
-    // Sync Nix Profile (standalone, no home-manager)
-    if !dry_run && config.nix.nix_profile_enabled && !config.nix.home_manager_enabled {
-        sync_nix_profile(paths, &config, dry_run, json)?;
-    }
-
     // Run post-install hooks
     if !no_hooks {
         run_post_install_hooks(paths, &config, json)?;
-    }
-
-    // NixOS: regenerate the dcli system module and run nixos-rebuild switch.
-    // Runs after hooks so one-time setup markers (e.g. the KineticWE greeter)
-    // are visible to the generated module. --no-system skips this step.
-    if !dry_run && !no_system && config.nix.nixos_enabled {
-        crate::commands::build::sync_system(paths, &config, json)?;
     }
 
     // Update state file
@@ -1958,21 +1807,17 @@ fn run_pre_install_hooks(
         let modules_dir = paths.modules_dir();
         let module_file = modules_dir.join(format!("{}.yaml", module_name));
         let module_lua = modules_dir.join(format!("{}.lua", module_name));
-        let module_nix = modules_dir.join(format!("{}.nix", module_name));
         let module_dir = modules_dir.join(module_name);
 
         let module_path = if module_dir.exists()
             && (module_dir.join("module.yaml").exists()
-                || module_dir.join("module.lua").exists()
-                || module_dir.join("module.nix").exists())
+                || module_dir.join("module.lua").exists())
         {
             module_dir
         } else if module_file.exists() {
             module_file
         } else if module_lua.exists() {
             module_lua
-        } else if module_nix.exists() {
-            module_nix
         } else {
             continue;
         };
@@ -2169,21 +2014,17 @@ fn run_post_install_hooks(
         let modules_dir = paths.modules_dir();
         let module_file = modules_dir.join(format!("{}.yaml", module_name));
         let module_lua = modules_dir.join(format!("{}.lua", module_name));
-        let module_nix = modules_dir.join(format!("{}.nix", module_name));
         let module_dir = modules_dir.join(module_name);
 
         let module_path = if module_dir.exists()
             && (module_dir.join("module.yaml").exists()
-                || module_dir.join("module.lua").exists()
-                || module_dir.join("module.nix").exists())
+                || module_dir.join("module.lua").exists())
         {
             module_dir
         } else if module_file.exists() {
             module_file
         } else if module_lua.exists() {
             module_lua
-        } else if module_nix.exists() {
-            module_nix
         } else {
             continue;
         };
@@ -2511,11 +2352,8 @@ fn update_state_file(paths: &ConfigPaths, declared: &[Package]) -> Result<()> {
         .iter()
         .map(|pkg| {
             // Get current version (don't fail if we can't get it)
-            // Skip version query for nix packages — they're managed via nix profile, not the native PM
             let version: Option<String> = if pkg.package_type == PackageType::Flatpak {
                 get_flatpak_version(&pkg.name).unwrap_or(None)
-            } else if pkg.package_type == PackageType::Nix {
-                None
             } else if let Some(ref backend) = backend {
                 backend.get_package_version(&pkg.name).unwrap_or(None)
             } else {
@@ -2526,7 +2364,6 @@ fn update_state_file(paths: &ConfigPaths, declared: &[Package]) -> Result<()> {
                 PackageType::Flatpak => "flatpak",
                 PackageType::Native => "native",
                 PackageType::Deb => "deb",
-                PackageType::Nix => "nix",
             };
 
             StatePackage {
@@ -2572,23 +2409,17 @@ fn update_state_file(paths: &ConfigPaths, declared: &[Package]) -> Result<()> {
             .into_iter()
             .collect();
 
-        let installed_nix: HashSet<String> = crate::nix::get_nix_profile_packages()
-            .unwrap_or_default()
-            .into_iter()
-            .collect();
-
         let mut retained: Vec<StatePackage> = candidates
             .into_iter()
             .filter(|pkg| match pkg.pkg_type.as_deref() {
                 Some("flatpak") => installed_flatpak.contains(&pkg.name),
-                Some("nix") => installed_nix.contains(&pkg.name),
                 Some("deb") => false,
                 _ => installed_native.contains_key(&pkg.name),
             })
             .map(|mut pkg| {
                 pkg.version = match pkg.pkg_type.as_deref() {
                     Some("flatpak") => get_flatpak_version(&pkg.name).unwrap_or(None),
-                    Some("nix") | Some("deb") => None,
+                    Some("deb") => None,
                     _ => backend
                         .as_ref()
                         .and_then(|backend| backend.get_package_version(&pkg.name).unwrap_or(None)),
@@ -2805,7 +2636,7 @@ pub fn mark_hook_executed(
     Ok(())
 }
 
-/// Run pre-flight validation before sync (similar to NixOS rebuild)
+/// Run pre-flight validation before sync 
 fn run_preflight_validation(paths: &ConfigPaths, json: bool) -> Result<usize> {
     use crate::config::{load_module, validate_module};
     use walkdir::WalkDir;
@@ -2833,15 +2664,12 @@ fn run_preflight_validation(paths: &ConfigPaths, json: bool) -> Result<usize> {
             // Full path like "window-managers/hyprland"
             let yaml_path = modules_dir.join(format!("{}.yaml", module_name));
             let lua_path = modules_dir.join(format!("{}.lua", module_name));
-            let nix_path = modules_dir.join(format!("{}.nix", module_name));
             let dir_path = modules_dir.join(module_name);
 
             if yaml_path.exists() {
                 yaml_path
             } else if lua_path.exists() {
                 lua_path
-            } else if nix_path.exists() {
-                nix_path
             } else if dir_path.exists() {
                 dir_path
             } else {
@@ -2855,16 +2683,13 @@ fn run_preflight_validation(paths: &ConfigPaths, json: bool) -> Result<usize> {
             // Short name - search for it
             let mut found = None;
 
-            // First try direct yaml/lua/nix file
+            // First try direct yaml/lua file
             let direct_yaml = modules_dir.join(format!("{}.yaml", module_name));
             let direct_lua = modules_dir.join(format!("{}.lua", module_name));
-            let direct_nix = modules_dir.join(format!("{}.nix", module_name));
             if direct_yaml.exists() {
                 found = Some(direct_yaml);
             } else if direct_lua.exists() {
                 found = Some(direct_lua);
-            } else if direct_nix.exists() {
-                found = Some(direct_nix);
             } else {
                 // Try direct directory
                 let direct_dir = modules_dir.join(module_name);
@@ -2879,7 +2704,7 @@ fn run_preflight_validation(paths: &ConfigPaths, json: bool) -> Result<usize> {
                     {
                         let path = entry.path();
                         let ext = path.extension().and_then(|s| s.to_str());
-                        let is_module_file = ext == Some("yaml") || ext == Some("lua") || ext == Some("nix");
+                        let is_module_file = ext == Some("yaml") || ext == Some("lua");
 
                         if path.is_file()
                             && path.file_stem().and_then(|s| s.to_str()) == Some(module_name)
@@ -2920,8 +2745,6 @@ fn run_preflight_validation(paths: &ConfigPaths, json: bool) -> Result<usize> {
                             "directory"
                         } else if module.is_lua() {
                             "lua"
-                        } else if module.is_nix() {
-                            "nix"
                         } else {
                             "yaml"
                         };
@@ -3073,187 +2896,3 @@ fn sync_services(paths: &ConfigPaths, config: &Config, json: bool) -> Result<()>
 
     Ok(())
 }
-
-/// Sync Home Manager configuration (nix packages)
-fn sync_home_manager(paths: &ConfigPaths, config: &Config, json: bool) -> Result<()> {
-    if !crate::nix::is_home_manager_installed() {
-        if !json {
-            println!();
-            println!("{}", "⚠ Home Manager is not installed. Skipping nix package sync.".yellow());
-            println!("  Run {} to set it up.", "dcli init --nix-init".cyan());
-        }
-        return Ok(());
-    }
-
-    // Resolve nix packages and any declared flake inputs.
-    let specs = crate::nix::collect_nix_package_specs(config, paths)?;
-    let flakes = crate::nix::collect_nix_flakes(config, paths)?;
-
-    if config.nix.flake_enabled && !flakes.is_empty() {
-        let changed = crate::nix::update_home_manager_flake_inputs(paths, &flakes)?;
-        if changed {
-            crate::nix::generate_flake_lock(paths)?;
-        }
-    }
-
-    if specs.iter().any(|spec| spec.flake_input.is_some())
-        && !crate::nix::flake_passes_inputs(paths)
-    {
-        anyhow::bail!(
-            "Home Manager flake packages require its flake to pass inputs to modules.\n  Add `inputs = self.inputs;` to `extraSpecialArgs` in {}.",
-            paths.home_manager_dir().join("flake.nix").display()
-        );
-    }
-
-    let nix_packages: Vec<String> = specs
-        .iter()
-        .map(|spec| {
-            spec.home_manager_expression.clone().with_context(|| {
-                format!(
-                    "nix package '{}' cannot be installed through Home Manager",
-                    spec.declared
-                )
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    if !json {
-        println!();
-        if nix_packages.is_empty() {
-            println!("{}", "=== Home Manager (no nix packages) ===".blue().bold());
-        } else {
-            println!("{}", "=== Home Manager Sync ===".blue().bold());
-            println!("  {} {} nix package(s) to manage:", "→".blue(), nix_packages.len());
-            for pkg in &nix_packages {
-                println!("    {}", pkg);
-            }
-        }
-    }
-
-    // Determine where to write dcli-packages.nix
-    let dcli_packages_path = if crate::nix::use_per_host_structure(paths) {
-        // Per-host structure: hosts/{hostname}/dcli-packages.nix
-        crate::nix::home_manager_host_dir(paths, &config.host).join("dcli-packages.nix")
-    } else {
-        // Flat structure (backward compat): root dcli-packages.nix
-        paths.home_manager_dir().join("dcli-packages.nix")
-    };
-
-    if let Some(parent) = dcli_packages_path.parent() {
-        std::fs::create_dir_all(parent)
-            .context("Failed to create home-manager directory")?;
-    }
-
-    crate::nix::generate_dcli_packages_nix(&nix_packages, &dcli_packages_path)?;
-
-    if !json {
-        println!("  {} Generated {}", "✓".green(), dcli_packages_path.display());
-    }
-
-    // Run home-manager switch
-    crate::nix::home_manager_switch(paths, config)?;
-
-    Ok(())
-}
-
-/// Sync Nix packages via nix profile (standalone, no home-manager)
-fn sync_nix_profile(paths: &ConfigPaths, config: &Config, dry_run: bool, json: bool) -> Result<()> {
-    if !crate::nix::is_nix_installed() {
-        if !json {
-            println!();
-            println!("{}", "⚠ Nix is not installed. Skipping nix profile sync.".yellow());
-        }
-        return Ok(());
-    }
-
-    // Resolve nix packages and any declared flake inputs.
-    let specs = crate::nix::collect_nix_package_specs(config, paths)?;
-
-    if specs.is_empty() {
-        if !json {
-            println!();
-            println!("{}", "=== Nix Profile (no nix packages) ===".blue().bold());
-        }
-        return Ok(());
-    }
-
-    if !json {
-        println!();
-        println!("{}", "=== Nix Profile Sync ===".blue().bold());
-        println!("  {} {} nix package(s) to manage:", "→".blue(), specs.len());
-        for pkg in &specs {
-            println!("    {}", pkg.declared);
-        }
-    }
-
-    // Compare against the live profile entries, including their flake URL and
-    // attribute path, so flake inputs such as `helium#default` are recognized
-    // as installed instead of being re-added on every sync.
-    let installed = crate::nix::list_nix_profile_elements().unwrap_or_default();
-
-    let to_install: Vec<crate::nix::ResolvedNixPackage> = specs
-        .iter()
-        .filter(|spec| {
-            !installed
-                .iter()
-                .any(|element| crate::nix::profile_element_matches(element, spec))
-        })
-        .cloned()
-        .collect();
-
-    // A changed flake URL/rev or attr path produces a new installable with the
-    // same profile element name. Remove the stale element first so
-    // `nix profile add` does not fail with a duplicate-name error.
-    let mut stale_flake_elements: Vec<String> = to_install
-        .iter()
-        .filter(|spec| spec.flake_input.is_some())
-        .filter_map(|spec| {
-            installed
-                .iter()
-                .find(|element| {
-                    let element = *element;
-                    (element.name == spec.element_name
-                        || crate::nix::profile_element_is_same_source(element, spec))
-                        && !crate::nix::profile_element_matches(element, spec)
-                })
-                .map(|element| element.name.clone())
-        })
-        .collect();
-    stale_flake_elements.sort();
-    stale_flake_elements.dedup();
-
-    if !dry_run && !stale_flake_elements.is_empty() {
-        let stale_refs: Vec<&str> = stale_flake_elements.iter().map(String::as_str).collect();
-        crate::nix::nix_profile_remove_packages(&stale_refs, json)?;
-    }
-
-    if dry_run {
-        if !to_install.is_empty() && !json {
-            println!(
-                "  {} Would install {} nix package(s): {}",
-                "→".blue(),
-                to_install.len(),
-                to_install
-                    .iter()
-                    .map(|pkg| pkg.profile_installable.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
-        }
-    } else if !to_install.is_empty() {
-        crate::nix::nix_profile_install_packages(&to_install, json)?;
-    }
-
-    if to_install.is_empty() && !json {
-        println!("  {} All nix packages already in sync", "✓".green());
-    }
-
-    // Best-effort: ensure GUI packages have host-library wrappers and
-    // launcher entries so they render correctly on non-NixOS systems
-    if let Err(e) = crate::nix::sync_nix_gui_integration(config, paths, dry_run, json) {
-        log::warn!("Failed to sync nix GUI integration: {}", e);
-    }
-
-    Ok(())
-}
-
