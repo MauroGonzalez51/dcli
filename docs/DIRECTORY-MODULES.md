@@ -10,7 +10,6 @@ A directory module follows this structure:
 
 ```
 modules/module-name/
-├── module.nix                  # Module manifest (Nix) - takes precedence
 ├── module.lua                  # OR Module manifest (Lua)
 ├── module.yaml                 # OR Module manifest (YAML)
 ├── packages.yaml               # Optional: Package files (auto-discovered)
@@ -22,7 +21,7 @@ modules/module-name/
     └── ...
 ```
 
-> **Note:** Precedence order: `module.nix` > `module.lua` > `module.yaml`. If multiple manifest formats exist, the highest precedence one is used.
+> **Note:** Precedence order: `module.lua` > `module.yaml`. If multiple manifest formats exist, the highest precedence one is used.
 
 ### Nested Modules
 
@@ -47,15 +46,14 @@ modules/
         └── packages.yaml
 ```
 
-## Module Manifest (module.nix, module.lua, or module.yaml)
+## Module Manifest (module.lua or module.yaml)
 
 The module manifest file defines the module's metadata and configuration. You can use:
 
-- **`module.nix`** - Nix-based configuration (dynamic, highest precedence)
-- **`module.lua`** - Dynamic Lua configuration
+- **`module.lua`** - Dynamic Lua configuration (takes precedence)
 - **`module.yaml`** - Static YAML configuration (simpler)
 
-Precedence: `module.nix` > `module.lua` > `module.yaml`. If multiple exist, the highest precedence one is used.
+Precedence: `module.lua` > `module.yaml`. If multiple exist, the highest precedence one is used.
 
 ### YAML Manifest (module.yaml)
 
@@ -129,52 +127,7 @@ return {
 - Dotfiles sync should be conditional
 - Hook behavior depends on environment
 
-See [LUA-MODULES.md](LUA-MODULES.md) for complete Lua API documentation, or [NIX-MODULES.md](NIX-MODULES.md) for Nix-based modules.
-
-### Nix Manifest (module.nix)
-
-For maximum flexibility, use `module.nix` instead of `module.lua` or `module.yaml`. Nix manifests are evaluated with full access to `nixpkgs` and system facts (hostname, hardware info, etc.), enabling complex conditional logic.
-
-```nix
-{ pkgs, system }: {
-  description = "Development tools";
-  packages = [
-    "git"
-    "vim"
-    "htop"
-  ];
-  conflicts = [ "minimal" ];
-  copr_repos = [ "owner/project" ];
-  post_install_hook = "scripts/setup.sh";
-}
-```
-
-Packages with type prefixes are also supported:
-
-```nix
-{ pkgs, system }: {
-  description = "Multimedia apps";
-  packages = [
-    "vlc"
-    "gimp"
-  ];
-  flatpak_packages = [
-    "com.spotify.Client"
-    "org.blender.Blender"
-  ];
-  nix_packages = [
-    "helix"
-  ];
-}
-```
-
-**When to use module.nix:**
-- You prefer Nix over Lua for configuration
-- You want access to `nixpkgs` for dynamic package selection
-- Complex conditional logic based on system facts
-- Integration with existing Nix workflows
-
-> **Note:** `module.nix` requires `nix` to be installed. If `nix` is not available, dcli falls back to `module.lua` or `module.yaml`.
+See [LUA-MODULES.md](LUA-MODULES.md) for complete Lua API documentation.
 
 ## Package Files
 
@@ -463,7 +416,7 @@ dcli sync --dry-run
 Directory modules are validated for:
 
 1. **Module Structure**
-   - `module.nix`, `module.lua`, or `module.yaml` must exist
+   - `module.lua` or `module.yaml` must exist
    - Module directory must be valid
 
 2. **Description**
@@ -491,7 +444,7 @@ Directory modules are validated for:
 | Feature | Legacy Module | Directory Module |
 |---------|---------------|------------------|
 | **Structure** | Single `.yaml` file | Directory with multiple files |
-| **Manifest Format** | YAML only | Nix, Lua, or YAML (`module.nix` > `module.lua` > `module.yaml`) |
+| **Manifest Format** | YAML only | Lua or YAML (`module.lua` > `module.yaml`) |
 | **Package Files** | One file only | Multiple files (auto-discovered or explicit) |
 | **Scripts** | External path only | Native `scripts/` subdirectory |
 | **Hooks** | Absolute path required | Relative path from module root |

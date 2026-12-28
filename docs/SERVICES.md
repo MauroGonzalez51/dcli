@@ -428,7 +428,7 @@ Planned features for future releases:
 
 ## Contributing
 
-Found a bug or have a feature request? Please open an issue on the dcli GitLab repository.
+Found a bug or have a feature request? Please open an issue on the dcli GitHub repository (https://github.com/MauroGonzalez51/dcli).
 
 ## License
 

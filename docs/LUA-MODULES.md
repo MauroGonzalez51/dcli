@@ -1414,7 +1414,7 @@ return {
     },
 
     -- Optional: Fedora/dnf COPR repositories enabled before installing packages
-    copr_repos = { "theblackdon/dcli" },
+    copr_repos = { "owner/project" },
 
     -- Optional: default remote for flatpak app IDs
     flatpak_remote = "flathub",
@@ -1626,6 +1626,5 @@ This checks both modules and config files for errors.
 ## Related Documentation
 
 - [DIRECTORY-MODULES.md](DIRECTORY-MODULES.md) - Directory-based module format
-- [NIX-MODULES.md](NIX-MODULES.md) - Nix module format and guide
-- [README.md](README.md) - Main dcli documentation
+- [README.md](../README.md) - Main dcli documentation
 - [SERVICES.md](SERVICES.md) - Services management
