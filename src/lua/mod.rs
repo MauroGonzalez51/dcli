@@ -1453,6 +1453,7 @@ fn extract_config(table: &Table) -> Result<Config> {
         aur_helper,
         sync_sudo,
         auto_commit,
+        nvidia: crate::config::NvidiaConfig::default(),
     })
 }
 

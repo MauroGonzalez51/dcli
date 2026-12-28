@@ -5,6 +5,7 @@ mod defaults;
 mod dotfiles;
 mod lua;
 mod module;
+mod nvidia;
 mod package;
 mod progress;
 mod service_profile;
@@ -109,6 +110,12 @@ enum Commands {
         #[arg(long)]
         check: bool,
 
+        /// Check NVIDIA driver/kernel sync without updating
+        ///
+        /// Combine with --check to inspect available package updates as well.
+        #[arg(long, conflicts_with = "no_nvidia")]
+        nvidia: bool,
+
         /// Skip automatic backup
         #[arg(long)]
         no_backup: bool,
@@ -120,6 +127,10 @@ enum Commands {
         /// Update VCS packages (e.g., -git packages) by passing --devel to AUR helper
         #[arg(long)]
         devel: bool,
+
+        /// Skip the NVIDIA driver/kernel sync check and module build (Fedora/dnf)
+        #[arg(long)]
+        no_nvidia: bool,
     },
 
     /// Add unmanaged installed packages to system-packages.yaml
@@ -494,16 +505,20 @@ fn main() -> Result<()> {
         },
         Commands::Update {
             check,
+            nvidia,
             no_backup,
             no_hooks,
             devel,
+            no_nvidia,
         } => {
             commands::update::run(
                 &paths,
                 no_backup,
                 no_hooks,
                 devel,
+                no_nvidia,
                 check,
+                nvidia,
                 cli.json,
             )?;
         }

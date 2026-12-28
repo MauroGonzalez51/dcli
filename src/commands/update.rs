@@ -11,14 +11,29 @@ pub fn run(
     no_backup: bool,
     no_hooks: bool,
     devel: bool,
+    no_nvidia: bool,
     check: bool,
+    nvidia: bool,
     json: bool,
 ) -> Result<()> {
+    if nvidia && json {
+        anyhow::bail!("--nvidia cannot be combined with --json");
+    }
+
     // Load config and create backend
     let config = load_config(paths)?;
 
     let backend = crate::backend::create_backend(&config)?;
 
+    let mut nvidia_checked = false;
+    if nvidia {
+        crate::nvidia::check_only(&config)?;
+        nvidia_checked = true;
+
+        if !check {
+            return Ok(());
+        }
+    }
 
     if check {
         if !json {
@@ -56,6 +71,13 @@ pub fn run(
 
     println!();
     println!("{}", "=== System Update ===".blue().bold());
+
+    // NVIDIA driver/kernel sync check (Fedora/dnf systems with the nvidia
+    // section enabled). Runs before hooks and backups so a risky update is
+    // stopped early. Skip it when `--check --nvidia` already reported it.
+    if !no_nvidia && !nvidia_checked {
+        crate::nvidia::pre_update_check(&config)?;
+    }
 
     // Run pre-update hook
     if !no_hooks {
@@ -100,6 +122,16 @@ pub fn run(
 
     // Execute system update via backend
     let success = backend.system_update(use_devel)?;
+
+    // NVIDIA module build for freshly installed kernels (Fedora/dnf). Runs even
+    // when the upgrade reported errors, since a new kernel or driver may
+    // already be installed. Never fails the whole update.
+    if !no_nvidia {
+        if let Err(e) = crate::nvidia::post_update_sync(&config) {
+            println!();
+            println!("{}", format!("⚠ NVIDIA module sync failed: {}", e).yellow());
+        }
+    }
 
     // Show completion message
     println!();
