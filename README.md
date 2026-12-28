@@ -103,7 +103,6 @@ Flatpak and Nix are optional and work alongside the native package manager.
 - **NVIDIA checks** — inspect driver/kernel sync without updating
 - **Git integration** — push and pull your configuration between machines
 - **Build from source** — declaratively build packages with `makepkg` on Arch
-- **Self-update** — update the dcli binary from its repository
 
 ### Interactive tools
 
@@ -1849,7 +1848,6 @@ dcli edit                       # Interactive config editor
 dcli tui                        # Interactive TUI
 dcli migrate --dry-run          # Preview legacy migration
 dcli migrate                    # Migrate legacy layout
-dcli self-update                # Update dcli itself
 ```
 
 ### Package commands

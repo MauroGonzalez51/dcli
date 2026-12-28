@@ -27,7 +27,6 @@ _dcli() {
         'backup:Create or list snapshots'
         'restore:Restore snapshot interactively'
         'repo:Repository management (init, clone, push, pull, status)'
-        'self-update:Update dcli from git repository'
         'help:Show help message'
       )
       _describe -t commands 'dcli commands' commands

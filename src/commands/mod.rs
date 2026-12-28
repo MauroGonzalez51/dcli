@@ -13,7 +13,6 @@ pub mod module;
 pub mod nix;
 pub mod repo;
 pub mod search;
-pub mod selfupdate;
 pub mod service;
 pub mod sharing;
 pub mod simple;

@@ -241,9 +241,6 @@ enum Commands {
         snapshot: Option<String>,
     },
 
-    /// Update dcli from git repository
-    SelfUpdate,
-
     /// Nix package manager and Home Manager integration
     Nix {
         #[command(subcommand)]
@@ -762,9 +759,6 @@ fn main() -> Result<()> {
         },
         Commands::Restore { snapshot } => {
             commands::backup::restore(&paths, snapshot)?;
-        }
-        Commands::SelfUpdate => {
-            commands::selfupdate::run()?;
         }
         Commands::Nix { action } => match action {
             NixAction::Install => {

@@ -172,11 +172,6 @@ Migrate from old structure to new structure
 - `--dry-run` - Show migration plan without executing
 - Creates backup before migration
 
-### `dcli self-update`
-Update dcli from git repository
-- Auto-detects repository location
-- Builds and installs to `/usr/local/bin/dcli`
-
 ---
 
 ## Global Flags
@@ -376,4 +371,3 @@ dcli migrate                 # Perform migration
 - Use `dcli validate` before syncing to catch errors
 - Create shared configs in `hosts/shared/` for common settings
 - Use categories in modules for better organization
-- Run `dcli self-update` periodically to get latest features
