@@ -112,14 +112,14 @@ pub fn run(
         let existing = fs::read_to_string(&root_gitignore)?;
         if !existing.contains("system-packages") {
             format!(
-                "{}\n# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n",
+                "{}\n# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n\n# Machine-local pointer to the active host\nconfig.yaml\n",
                 existing
             )
         } else {
             existing
         }
     } else {
-        "# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n".to_string()
+        "# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n\n# Machine-local pointer to the active host\nconfig.yaml\n".to_string()
     };
 
     if !root_gitignore.exists() || !fs::read_to_string(&root_gitignore)?.contains("system-packages")
@@ -472,7 +472,7 @@ fn run_advanced_lua(paths: &ConfigPaths) -> Result<()> {
 
     // Create/update .gitignore
     let root_gitignore = paths.config_dir.join(".gitignore");
-    let gitignore_content = "# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n";
+    let gitignore_content = "# System packages merged from host (auto-generated, host-specific)\nsystem-packages-*.yaml\n\n# Machine-local pointer to the active host\nconfig.yaml\n";
     if !root_gitignore.exists() {
         println!("{} Creating .gitignore...", "→".blue());
         fs::write(&root_gitignore, gitignore_content).context("Failed to create .gitignore")?;

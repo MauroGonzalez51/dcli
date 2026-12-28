@@ -66,7 +66,18 @@ fn run_internal(paths: &ConfigPaths, check_packages: bool, json: bool, quiet: bo
     } else {
         paths.config_file.clone()
     };
-    let has_config = config_path.exists();
+    // A missing config.yaml is created on demand (host by hostname or prompt)
+    let mut has_config = config_path.exists();
+    if !has_config {
+        match crate::config::resolve_config_path(paths) {
+            Ok(_) => has_config = config_path.exists(),
+            Err(e) => {
+                if !json {
+                    eprintln!("  {} {}", "!".yellow(), e);
+                }
+            }
+        }
+    }
     if !json && !quiet {
         println!("{} Checking config file...", "→".blue());
     }

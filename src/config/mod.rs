@@ -1614,6 +1614,11 @@ pub fn resolve_config_path(paths: &ConfigPaths) -> Result<PathBuf> {
         return Ok(lua_config_file);
     }
 
+    // config.yaml is machine-local (not meant to be versioned): create it if missing
+    if !paths.config_file.exists() {
+        create_local_pointer(paths)?;
+    }
+
     // Fall back to config.yaml
     let content = std::fs::read_to_string(&paths.config_file).context(format!(
         "Failed to read config file: {:?}",
@@ -1637,7 +1642,94 @@ pub fn resolve_config_path(paths: &ConfigPaths) -> Result<PathBuf> {
     Ok(paths.config_file.clone())
 }
 
-/// Check if the active config file is Lua-based.
+/// Names of the hosts available in the hosts directory (files and directories).
+fn available_hosts(paths: &ConfigPaths) -> Vec<String> {
+    let mut hosts: Vec<String> = std::fs::read_dir(paths.hosts_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let ext = path.extension().and_then(|x| x.to_str());
+            if path.is_dir() || matches!(ext, Some("yaml") | Some("lua")) {
+                path.file_stem().and_then(|n| n.to_str()).map(String::from)
+            } else {
+                None
+            }
+        })
+        .collect();
+    hosts.sort();
+    hosts.dedup();
+    hosts
+}
+
+/// Create the machine-local pointer config.yaml when it does not exist.
+/// Uses hosts/<hostname> when it exists; otherwise asks which host to use.
+/// The package manager is auto-detected. Prompts go to stderr so `--json`
+/// output stays clean.
+fn create_local_pointer(paths: &ConfigPaths) -> Result<()> {
+    use std::io::{IsTerminal, Write};
+
+    let machine = hostname::get()
+        .ok()
+        .and_then(|h| h.into_string().ok())
+        .filter(|h| !h.trim().is_empty());
+
+    let host = match machine {
+        Some(ref name) if paths.host_packages_file(name).exists() => name.clone(),
+        _ => {
+            let hosts = available_hosts(paths);
+            if hosts.is_empty() {
+                anyhow::bail!(
+                    "No config.yaml and no hosts found in {:?}. Run `dcli init` first.",
+                    paths.hosts_dir()
+                );
+            }
+            if !std::io::stdin().is_terminal() {
+                anyhow::bail!(
+                    "No config.yaml and no host matches this machine. Create {:?} with `host: <name>` (available: {}).",
+                    paths.config_file,
+                    hosts.join(", ")
+                );
+            }
+            eprintln!("No config.yaml found and no host matches this machine. Available hosts:");
+            for (i, h) in hosts.iter().enumerate() {
+                eprintln!("  {}. {}", i + 1, h);
+            }
+            eprint!("Choose host [1-{}] or name: ", hosts.len());
+            std::io::stderr().flush()?;
+            let mut input = String::new();
+            std::io::stdin().read_line(&mut input)?;
+            let input = input.trim();
+            match input.parse::<usize>() {
+                Ok(n) if (1..=hosts.len()).contains(&n) => hosts[n - 1].clone(),
+                _ if hosts.iter().any(|h| h == input) => input.to_string(),
+                _ => anyhow::bail!("Invalid host selection: '{}'", input),
+            }
+        }
+    };
+
+    let pkg_manager = match detect_package_manager_type()? {
+        PackageManagerType::Pacman => "pacman",
+        PackageManagerType::Dnf => "dnf",
+    };
+
+    let content = format!(
+        "# dcli configuration pointer (machine-local, not versioned)\n\
+# The full configuration lives in hosts/{host}.yaml\n\n\
+# Active host\nhost: {host}\n\n\
+# Package manager: pacman (Arch) or dnf (Fedora/RHEL)\npackage_manager: {pkg_manager}\n"
+    );
+    std::fs::write(&paths.config_file, content)
+        .with_context(|| format!("Failed to create {:?}", paths.config_file))?;
+    eprintln!(
+        "Created {:?} (host: {}, package_manager: {})",
+        paths.config_file, host, pkg_manager
+    );
+    Ok(())
+}
+
+/// Check if the active config file is Lua-based."""
 pub fn is_lua_config(paths: &ConfigPaths) -> Result<bool> {
     let config_path = resolve_config_path(paths)?;
     Ok(config_path.extension().and_then(|e| e.to_str()) == Some("lua"))
@@ -1683,10 +1775,10 @@ pub fn declared_packages_paths(paths: &ConfigPaths) -> Result<(PathBuf, PathBuf)
 /// Also handles import: directive for loading additional config files
 /// Now supports both YAML and Lua config files
 pub fn load_config(paths: &ConfigPaths) -> Result<Config> {
-    // Read the pointer config to extract package_manager before resolving
+    // Resolve first: this creates a missing config.yaml pointer
+    let config_path = resolve_config_path(paths)?;
     let pointer_pkg_manager = read_pointer_package_manager(paths);
 
-    let config_path = resolve_config_path(paths)?;
     let mut config = load_config_from_file(paths, &config_path)?;
 
     // If the pointer config specified a package_manager, apply it to the loaded config
@@ -2819,5 +2911,71 @@ installer_path: "~/Downloads/NVIDIA-Linux-x86_64-615.78.08.run"
         assert!(config.check_updates); // default stays on
         assert!(!config.notify);
         assert!(config.installer_path.is_some());
+    }
+
+    fn temp_paths(dir: &Path) -> ConfigPaths {
+        ConfigPaths {
+            config_dir: dir.to_path_buf(),
+            config_file: dir.join("config.yaml"),
+            packages_dir: dir.join("packages"),
+            state_dir: dir.join("state"),
+            state_file: dir.join("state/installed.yaml"),
+            hooks_state_file: dir.join("state/hooks.yaml"),
+            services_state_file: dir.join("state/services.yaml"),
+            defaults_state_file: dir.join("state/defaults.yaml"),
+            theming_state_file: dir.join("state/theming.yaml"),
+            config_backups_dir: dir.join("state/backups"),
+        }
+    }
+
+    #[test]
+    fn test_missing_config_yaml_uses_hostname_host() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        let machine = hostname::get().unwrap().into_string().unwrap();
+        std::fs::create_dir_all(tmp.path().join("hosts")).unwrap();
+        std::fs::write(
+            tmp.path().join("hosts").join(format!("{}.yaml", machine)),
+            "host: x\n",
+        )
+        .unwrap();
+
+        let resolved = resolve_config_path(&paths).unwrap();
+        assert!(resolved.ends_with(format!("hosts/{}.yaml", machine)));
+        let written = std::fs::read_to_string(&paths.config_file).unwrap();
+        assert!(written.contains(&format!("host: {}", machine)));
+        assert!(written.contains("package_manager:"));
+    }
+
+    #[test]
+    fn test_existing_config_yaml_is_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        std::fs::create_dir_all(tmp.path().join("hosts")).unwrap();
+        std::fs::write(tmp.path().join("hosts/other.yaml"), "host: other\n").unwrap();
+        let original = "host: other\npackage_manager: dnf\n";
+        std::fs::write(&paths.config_file, original).unwrap();
+
+        resolve_config_path(&paths).unwrap();
+        assert_eq!(std::fs::read_to_string(&paths.config_file).unwrap(), original);
+    }
+
+    #[test]
+    fn test_missing_config_yaml_without_hosts_errors() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        assert!(resolve_config_path(&paths).is_err());
+        assert!(!paths.config_file.exists());
+    }
+
+    #[test]
+    fn test_available_hosts_lists_files_and_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        let hosts = tmp.path().join("hosts");
+        std::fs::create_dir_all(hosts.join("laptop")).unwrap();
+        std::fs::write(hosts.join("desktop.yaml"), "").unwrap();
+        std::fs::write(hosts.join("notes.txt"), "").unwrap();
+        assert_eq!(available_hosts(&paths), vec!["desktop", "laptop"]);
     }
 }
