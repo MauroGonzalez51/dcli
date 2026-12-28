@@ -6,6 +6,8 @@
 
 **💖 Support the project:** [Buy me an orange soda on Ko-fi](https://ko-fi.com/theblackdon)
 
+> **Fork notice:** this is a fork of [theblackdon/dcli](https://gitlab.com/theblackdon/dcli) (0BSD). It is being trimmed down for Arch Linux (pacman, AUR, Flatpak) and audited. Original work by Don.
+
 ---
 
 ## Contents
